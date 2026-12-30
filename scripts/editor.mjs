@@ -1,0 +1,226 @@
+// 書く画面のサーバ側。build.mjs の --watch のときだけ、確認サーバに /_write として乗る。
+// content/YYYY/MM/DD.md を一日ぶん丸ごと読み書きし、保存すると再ビルドを待ってから返す。
+//
+// 一日が一つのファイルなので、二つの画面で同じ日を開くと、後の保存が先の保存を消しうる。
+// 読んだときの中身のハッシュ（rev）を保存のときに一緒に受け取り、変わっていたら 409 で断る。
+//
+// 写真は Cloudflare R2 に上げ、本文には公開 URL を書く。バケットの中では nippo/YYYY-MM-DD-HH-MM-SS.jpg に置く
+//（hibi の写真は img/ なので、バケットを共用しても混ざらない）。
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { createHash, randomInt } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const API = 'https://api.cloudflare.com/client/v4'
+const IMAGE_EXT = { 'image/jpeg': '.jpg', 'image/png': '.png' } // 寸法を読めるものだけ
+const MAX_IMAGE = 20 * 1024 * 1024
+const MAX_TEXT = 4 * 1024 * 1024
+
+const pad = (n) => String(n).padStart(2, '0')
+const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+
+/** 日付はそのままファイルパスになる。実在する日付だけを通す */
+export function dayFile(content, date) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date ?? '')
+  const d = m && new Date(`${date}T00:00:00Z`)
+  if (!m || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== date) throw fail(400, `日付として読めない: ${date ?? 'なし'}`)
+  return path.join(content, m[1], m[2], `${m[3]}.md`)
+}
+const fail = (status, message) => Object.assign(new Error(message), { status })
+
+/** 今の中身とその rev。ファイルが無ければ rev は空 */
+export function readDay(content, date) {
+  const file = dayFile(content, date)
+  if (!fs.existsSync(file)) return { date, exists: false, text: '', rev: '' }
+  const raw = fs.readFileSync(file)
+  return { date, exists: true, text: raw.toString('utf8'), rev: createHash('sha256').update(raw).digest('hex') }
+}
+
+/** 読んだときから変わっていなければ書く。確かめてから書くまでの間に await を挟まない */
+export function writeDay(content, { date, text, rev }) {
+  const now = readDay(content, date)
+  if (typeof rev !== 'string') throw fail(400, 'rev がない')
+  if (now.rev !== rev) throw fail(409, '開いたあとに、別の画面で保存されている')
+  const body = String(text ?? '').replace(/\s+$/, '')
+  if (!body) throw fail(400, '本文が空')
+  const file = dayFile(content, date)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, body + '\n')
+}
+
+export function removeDay(content, { date, rev }) {
+  const now = readDay(content, date)
+  if (!now.exists) throw fail(404, 'その日の日報はない')
+  if (now.rev !== rev) throw fail(409, '開いたあとに、別の画面で保存されている')
+  fs.rmSync(dayFile(content, date))
+}
+
+/* ---------------- 写真 ---------------- */
+
+function r2Config(root) {
+  const envFile = path.join(root, '.env')
+  if (fs.existsSync(envFile)) process.loadEnvFile(envFile)
+  const bucket = process.env.NIPPO_R2_BUCKET
+  if (!bucket) return null
+  const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
+  const token = process.env.NIPPO_R2_TOKEN || process.env.CLOUDFLARE_API_TOKEN
+  const url = (process.env.NIPPO_R2_URL || '').replace(/\/+$/, '')
+  const missing = [!accountId && 'CLOUDFLARE_ACCOUNT_ID', !token && 'CLOUDFLARE_API_TOKEN', !url && 'NIPPO_R2_URL'].filter(Boolean)
+  if (missing.length) {
+    console.error(`editor: NIPPO_R2_BUCKET があるのに ${missing.join('・')} がない`)
+    process.exit(1)
+  }
+  return { bucket, accountId, token, url }
+}
+
+// 名前は貼った日時。同じ秒に二枚入ったときだけ、後ろに短い乱数を足す
+let lastStamp = ''
+function stampName(ext) {
+  const d = new Date()
+  const stamp = [today(d), pad(d.getHours()), pad(d.getMinutes()), pad(d.getSeconds())].join('-')
+  const dup = stamp === lastStamp
+  lastStamp = stamp
+  return stamp + (dup ? '-' + Array.from({ length: 3 }, () => randomInt(36).toString(36)).join('') : '') + ext
+}
+
+async function putR2(r2, key, type, body) {
+  const res = await fetch(`${API}/accounts/${r2.accountId}/r2/buckets/${r2.bucket}/objects/${key}`, {
+    method: 'PUT',
+    headers: { authorization: `Bearer ${r2.token}`, 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable' },
+    body,
+  })
+  const text = await res.text()
+  let j = {}
+  try { j = JSON.parse(text) } catch {}
+  if (!res.ok || j.success === false) {
+    throw new Error(`R2 に置けなかった（${res.status}）${(j.errors || []).map((e) => e.message).join(', ') || text.slice(0, 200)}`)
+  }
+}
+
+/* ---------------- サーバ ---------------- */
+
+/** 書けるのは手元からだけ。確認サーバ自体は、同じ Wi-Fi のスマホからも見られる */
+export const local = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+
+// 手元のブラウザで開いた別のサイトが、裏でここへ書き込みを送ることもできてしまう。
+// ブラウザが付ける送り元を見て、このサーバのページ以外からの書き込みは断る。
+function sameOrigin(req) {
+  if (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') return false
+  if (!req.headers.origin) return true
+  try { return new URL(req.headers.origin).host === (req.headers['x-forwarded-host'] || req.headers.host) } catch { return false }
+}
+
+export const INJECT = '<link rel="stylesheet" href="/_write/edit.css">\n<script src="/_write/edit.js" defer></script>\n'
+const FILES = { 'edit.js': 'text/javascript; charset=utf-8', 'edit.css': 'text/css; charset=utf-8' }
+
+const json = (res, code, body) => {
+  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(JSON.stringify(body))
+}
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (c) => {
+      size += c.length
+      if (size > limit) {
+        reject(fail(413, `大きすぎる（上限 ${Math.round(limit / 1024 / 1024)}MB）`))
+        req.pause()
+        return
+      }
+      chunks.push(c)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+    req.on('error', reject)
+  })
+}
+const readJson = async (req) => {
+  try { return JSON.parse(String(await readBody(req, MAX_TEXT))) } catch (e) { throw e.status ? e : fail(400, '読めない形で届いた') }
+}
+
+let deploying = false
+const runDeploy = (root, res) => new Promise((resolve) => {
+  const child = spawn(process.execPath, [path.join(root, 'scripts', 'deploy.mjs')], { cwd: root })
+  child.stdout.on('data', (c) => res.write(c))
+  child.stderr.on('data', (c) => res.write(c))
+  child.on('error', (e) => { res.write(`deploy: ${e.message}\n`); resolve(1) })
+  child.on('close', (code) => resolve(code ?? 1))
+})
+
+/** 確認サーバから呼ぶ。/_write を受け持ったら true を返す */
+export function editorHandler(ctx) {
+  const r2 = r2Config(ctx.root)
+  console.log(r2 ? `images: R2 ${r2.bucket} → ${r2.url}/nippo/` : 'images: NIPPO_R2_BUCKET がないので写真は置けない')
+  return async function handle(req, res, url) {
+    if (!url.startsWith('/_write/')) return false
+    try {
+      if (!local(req)) throw fail(403, '書けるのはこの機械からだけ')
+      if (req.method !== 'GET' && !sameOrigin(req)) throw fail(403, '別のサイトからの書き込みは受けない')
+      await route(req, res, url.slice('/_write/'.length), { ...ctx, r2 })
+    } catch (e) {
+      if (res.headersSent) res.end(`\n${e.message}\n--- ng\n`)
+      else json(res, e.status || 500, { error: e.message })
+    }
+    return true
+  }
+}
+
+async function route(req, res, name, { content, rebuild, root, canDeploy, r2, measureImage, rememberImageSize }) {
+  const is = (method, path) => req.method === method && name === path
+
+  if (req.method === 'GET' && Object.hasOwn(FILES, name)) {
+    res.writeHead(200, { 'Content-Type': FILES[name], 'Cache-Control': 'no-store' }).end(fs.readFileSync(path.join(HERE, name)))
+    return
+  }
+
+  // date を省くと今日。今日かどうかはこのサーバの時計で決める
+  if (is('GET', 'day')) {
+    const date = new URL(req.url, 'http://localhost').searchParams.get('date') || today()
+    return json(res, 200, { ...readDay(content, date), canDeploy })
+  }
+
+  if (is('POST', 'day') || is('DELETE', 'day')) {
+    const data = await readJson(req)
+    if (req.method === 'POST') writeDay(content, data)
+    else removeDay(content, data)
+    console.log(`${req.method === 'POST' ? 'saved' : 'deleted'}: ${data.date}`)
+    // 書けた時点で保存は済んでいる。ビルドだけ失敗したら、そのことを分けて伝える
+    let warning
+    try { await rebuild() } catch (e) { warning = `保存はできたが、ビルドに失敗した: ${e.message}` }
+    return json(res, 200, { ok: true, warning })
+  }
+
+  if (is('POST', 'image')) {
+    if (!r2) throw fail(400, '写真の置き場がない（.env に NIPPO_R2_BUCKET と NIPPO_R2_URL を書く）')
+    const type = String(req.headers['content-type']).split(';')[0]
+    if (!Object.hasOwn(IMAGE_EXT, type)) throw fail(400, '写真は JPEG か PNG だけ')
+    const buf = await readBody(req, MAX_IMAGE)
+    let size
+    try { size = measureImage(buf, type) } catch (e) { throw fail(400, e.message) }
+    const key = `nippo/${stampName(IMAGE_EXT[type])}`
+    await putR2(r2, key, type, buf)
+    rememberImageSize(`${r2.url}/${key}`, size)
+    console.log(`added: ${r2.url}/${key}`)
+    return json(res, 200, { ref: `${r2.url}/${key}` })
+  }
+
+  // 出力を一行ずつ流し、最後の一行だけを結果（--- ok / --- ng）にする
+  if (is('POST', 'deploy')) {
+    if (!canDeploy) throw fail(403, 'この確認サーバは content/ を見ていないので同期しない')
+    if (deploying) throw fail(409, 'すでに同期している')
+    deploying = true
+    try {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' })
+      res.write('ビルドしている…\n')
+      await rebuild()
+      res.end(await runDeploy(root, res) === 0 ? '--- ok\n' : '--- ng\n')
+    } finally {
+      deploying = false
+    }
+    return
+  }
+
+  throw fail(404, `知らない道: ${name}`)
+}

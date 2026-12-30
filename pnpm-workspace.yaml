@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - markdown-it@15.3.0

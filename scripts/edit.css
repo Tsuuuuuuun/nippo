@@ -1,0 +1,21 @@
+/* 書く画面の見た目。scripts/edit.js と対で、確認サーバが手元にだけ差し込む。 */
+.edit-bar { position: fixed; right: 0; bottom: 0; left: 0; display: flex; justify-content: flex-end; align-items: center; gap: 2ch; padding: 12px max(24px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) 24px; pointer-events: none; }
+.edit-bar > * { pointer-events: auto; background: #FFFFFF; padding: 4px 8px; }
+.edit-bar button { min-height: 36px; text-decoration: underline; text-underline-offset: .25em; }
+.edit-bar .edit-new { min-width: 44px; min-height: 44px; background: #111111; color: #FFFFFF; text-decoration: none; }
+.edit-toast { margin-right: auto; min-width: 0; }
+.edit-toast[hidden] { display: none; }
+.edit-ui .is-bad { color: #B8321F; }
+.edit-ui button:disabled { color: var(--gray); cursor: default; }
+
+dialog.edit { width: min(768px, 100vw); max-width: none; height: min(80vh, var(--h, 80vh)); max-height: none; margin: calc(var(--y, 0px) + max(0px, (var(--h, 100vh) - 80vh) / 2)) auto 0; padding: 20px 24px; border: 0; background: #FFFFFF; color: #111111; }
+dialog.edit[open] { display: flex; flex-direction: column; gap: 12px; }
+.edit-head { display: flex; flex-wrap: wrap; gap: 0 2ch; }
+.edit-note { color: var(--gray); }
+.edit-text { flex: 1; min-height: 0; width: 100%; padding: 0; border: 0; outline: 0; resize: none; background: none; color: inherit; font: inherit; }
+.edit-foot { display: flex; flex-wrap: wrap; gap: 0 3ch; }
+.edit-foot button { min-height: 44px; text-decoration: underline; text-underline-offset: .25em; }
+.edit-foot .edit-save { margin-left: auto; font-weight: 700; }
+@media (max-width: 680px) {
+  dialog.edit { height: var(--h, 100vh); margin: var(--y, 0px) 0 0; padding: 12px 16px; }
+}
