@@ -17,7 +17,7 @@
 
   const DOW = ['日', '月', '火', '水', '木', '金', '土'];
 
-  // 今いる日と月。canonical から取る（/ は最新の月の写しで、パスからは月が読めない）。
+  // 今いる日と月。canonical から取る（/ は最新の日の写しで、パスからは日付が読めない）。
   const canon = document.head.querySelector('link[rel="canonical"]')?.getAttribute('href');
   const here = new URL(canon || location.href, location.href).pathname;
   const hereDay = here.match(/^\/(\d{4})\/(\d{2})\/(\d{2})\/$/)?.slice(1).join('-') || '';
