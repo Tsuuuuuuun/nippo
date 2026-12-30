@@ -1,7 +1,7 @@
 // 検索。ページに出ているのは末尾の「検索」一語だけで、押すか「/」で覆い（dialog）が開く。
 // /search.json を一度だけ読み、絞り込みはブラウザ側でやる。
 // 動かせないブラウザではボタンを出さない（hidden のまま）ので、引けない窓は残らない。
-/** @typedef {{ d: string, h: string, a: string, t: string }} Hit build.ts の searchIndex が書き出す形 */
+/** @typedef {{ d: string, h: string, a: string, t: string }} Hit lib/render.ts の searchIndex が書き出す形 */
 /** @typedef {Hit & { n: string, nh: string }} Row 畳んだ文字を足したもの */
 (() => {
   /** @type {HTMLButtonElement | null} */

@@ -44,6 +44,8 @@ function cached<T>(dir: string, name: string, label: string, fetchOne: (key: str
   }
 }
 
+export type Store = ReturnType<typeof remote>
+
 export function remote(dir: string) {
   return {
     cards: cached(dir, 'linkcard', 'カード', fetchOgp),

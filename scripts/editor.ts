@@ -15,7 +15,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { messageOf } from '../lib/errors.ts'
 import type { Size } from '../lib/remote.ts'
 
-/** 確認サーバ（build.ts）から受け取るもの */
+/** 確認サーバ（lib/server.ts）から受け取るもの */
 export interface EditorContext {
   content: string
   root: string

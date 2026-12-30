@@ -3,7 +3,7 @@
 //
 // 流れは三段。
 //   parse()          原稿をトークンにし、いちばん浅い見出しで区切る
-//   （build.ts がリンクカードや画像の寸法を取りに行き、トークンに結果を書き込む）
+//   （render.ts がリンクカードや画像の寸法を取りに行き、トークンに結果を書き込む）
 //   renderTokens()   HTML にする。日ページと一覧は同じ HTML を使う
 import MarkdownIt from 'markdown-it'
 import type { Env, Token } from 'markdown-it'
@@ -17,7 +17,7 @@ export type Block =
   | { type: 'x', url: string, id: string }
   | { type: 'card', url: string }
 
-/** 描画のときに要る、原稿の外のもの。build.ts が日ごとに作る */
+/** 描画のときに要る、原稿の外のもの。render.ts が日ごとに作る */
 export type RenderEnv = {
   highlight: Highlight
   card: (url: string) => Card | null
@@ -49,7 +49,7 @@ export const esc = (s: unknown) => String(s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 const mark = (s: string) => `<span class="m">${esc(s)}</span>`
-const isRemote = (s: string) => /^https?:\/\//.test(s)
+export const isRemote = (s: string) => /^https?:\/\//.test(s)
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 // build.ts や README.md まで URL と見なさないよう、https:// から書いたものだけを拾う

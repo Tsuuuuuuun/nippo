@@ -57,8 +57,8 @@ Cloudflare Workers に置く。
 
 ## 中身
 
-- `build.ts` … 原稿 → `site/`
-- `lib/` … Markdown、コードの色分け、カードと埋め込みの取得（`.cache/` に覚える）
+- `build.ts` … 原稿 → `site/`。`lib/` の各部をつなぐ
+- `lib/` … 原稿を集める（`collect`）、ページを作る（`render`）、確認サーバ（`server`）、Markdown、コードの色分け、カードと埋め込みの取得（`.cache/` に覚える）
 - `assets/` … 公開するサイトの CSS・JS・アイコン
 - `scripts/` … 公開、書く画面、`new`、`ref`
 - `test/` … `npm test`（型の検査もここで走る。それだけなら `npm run check`）

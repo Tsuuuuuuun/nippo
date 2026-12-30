@@ -1,0 +1,268 @@
+// 描画。集めた原稿から、一覧・日ページ・検索・RSS を作る。
+//   prepare()     外から要るものをそろえ、本文を HTML にする
+//   renderSite()  書き出すファイルの中身を返す
+import fs from 'node:fs'
+import path from 'node:path'
+import type { Entry } from './collect.ts'
+import { messageOf } from './errors.ts'
+import { highlighter } from './highlight.ts'
+import { renderTokens, plain, blocks, blockOf, walk, esc, isRemote } from './markdown.ts'
+import type { RenderEnv, Section } from './markdown.ts'
+import { dayPath, mdPath, monthPath } from './paths.ts'
+import { imageSizeOf } from './remote.ts'
+import type { Store } from './remote.ts'
+
+export interface Config { title: string, baseUrl: string }
+
+/** 本文を HTML にし終えた一日。ページ・検索・RSS はこれだけを受け取る */
+export interface Day extends Entry { env: RenderEnv, leadHtml: string, sections: DaySection[] }
+interface DaySection extends Section { headingHtml: string, bodyHtml: string }
+
+const weekday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay()
+
+/* ---------------- 描画に要るものをそろえる ---------------- */
+
+// 相対パスの画像は、原稿から見た場所（content/YYYY/MM/ の中）として扱う
+const localImage = (content: string, iso: string, src: string) => path.join(content, iso.slice(0, 4), iso.slice(5, 7), decodeURI(src))
+const isLocal = (src: string) => !isRemote(src) && !src.startsWith('/')
+
+/** カードや画像の寸法を取りに行き、本文を HTML にする */
+export async function prepare(entries: Entry[], content: string, store: Store): Promise<Day[]> {
+  const cards: string[] = []
+  const posts: string[] = []
+  const images: string[] = []
+  const langs: string[] = []
+  for (const e of entries) {
+    for (const t of walk(e.tokens)) {
+      if (t.type === 'fence') langs.push(t.info.trim().split(/\s+/)[0])
+      else if (t.type === 'image') images.push(String(t.attrGet('src') ?? ''))
+      else if (t.type === 'nippo_block') {
+        const b = blockOf(t)
+        if (b.type === 'card') cards.push(b.url)
+        else if (b.type === 'x') posts.push(b.id)
+        else if (b.type === 'figure') images.push(b.src)
+      }
+    }
+  }
+  const [highlight] = await Promise.all([
+    highlighter(langs),
+    store.cards.resolve(cards),
+    store.posts.resolve(posts),
+    store.sizes.resolve(images.filter(isRemote)),
+  ])
+  return entries.map((e) => {
+    const env: RenderEnv = {
+      highlight,
+      card: store.cards.get,
+      post: store.posts.get,
+      asset: (src) => isLocal(src) ? monthPath(e.iso.slice(0, 7)) + src : src,
+      size(src) {
+        if (isRemote(src)) return store.sizes.get(src)
+        if (!isLocal(src)) return null
+        try { return imageSizeOf(fs.readFileSync(localImage(content, e.iso, src)), src) } catch (err) {
+          console.warn(`画像の寸法: ${e.iso} の ${src}（${messageOf(err)}）`)
+          return null
+        }
+      },
+    }
+    // 本文は一度だけ HTML にし、日ページと一覧で同じものを使う
+    return {
+      ...e,
+      env,
+      leadHtml: renderTokens(e.lead, env),
+      sections: e.sections.map((s) => ({ ...s, headingHtml: renderTokens(s.heading, env), bodyHtml: renderTokens(s.body, env) })),
+    }
+  })
+}
+
+// アンカーは日ページだけ。一覧では別の日の同じ見出しと id がぶつかる。
+// 本文の < はすべて &lt; になっているので、この形は見出しのタグにしか現れない。
+const noIds = (html: string) => html.replace(/<(h[2-6]) id="[^"]*">/g, '<$1>')
+
+const excerpt = (e: Day) => {
+  const text = plain(e.tokens, e.env)
+  return text.length > 80 ? text.slice(0, 80) + '…' : text
+}
+
+/* ---------------- ページ ---------------- */
+
+const link = (href: string, label: string) => `<a href="${esc(href)}">${esc(label)}</a>`
+// 検索と日付移動はスクリプトが動いたときだけ出す（開けない語を残さない）
+const TOOLS = '<button class="search-open" type="button" hidden>検索</button><button class="jump-open" type="button" hidden>日付</button>'
+const nav = (items: (string | undefined)[]) => `<nav class="nav" aria-label="移動">${items.filter(Boolean).join('')}${TOOLS}</nav>`
+
+const DIALOGS = `<dialog class="search" aria-label="本文を検索"><input class="search-input" type="search" placeholder="検索" aria-label="本文を検索" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="search-panel" hidden></div></dialog>
+<dialog class="jump" aria-label="日付で移る"><div class="jump-head"><button class="jump-prev" type="button" aria-label="前の月">&lt;</button><a class="jump-title"></a><button class="jump-next" type="button" aria-label="次の月">&gt;</button></div><div class="jump-grid"></div></dialog>`
+
+interface PageOptions {
+  title: string
+  body: string
+  description?: string
+  canonical?: string
+  type?: 'website' | 'article'
+  markdown?: string
+  noindex?: boolean
+}
+
+function page(config: Config, { title, description, canonical, type = 'website', markdown, noindex, body }: PageOptions) {
+  const url = canonical && config.baseUrl + canonical
+  const head = [
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    `<title>${esc(title)}</title>`,
+    description && `<meta name="description" content="${esc(description)}">`,
+    noindex && '<meta name="robots" content="noindex">',
+    url && `<link rel="canonical" href="${esc(url)}">`,
+    `<meta property="og:site_name" content="${esc(config.title)}">`,
+    `<meta property="og:type" content="${type}">`,
+    `<meta property="og:title" content="${esc(title)}">`,
+    description && `<meta property="og:description" content="${esc(description)}">`,
+    url && `<meta property="og:url" content="${esc(url)}">`,
+    `<meta property="og:image" content="${esc(config.baseUrl)}/assets/og.png">`,
+    '<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">',
+    '<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">',
+    `<link rel="alternate" type="application/rss+xml" title="${esc(config.title)}" href="/feed.xml">`,
+    markdown && `<link rel="alternate" type="text/markdown" href="${esc(markdown)}">`,
+    '<link rel="preconnect" href="https://fonts.googleapis.com">',
+    '<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
+    '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;700&display=swap">',
+    '<link rel="stylesheet" href="/assets/style.css">',
+    '<script src="/assets/search.js" defer></script>',
+    '<script src="/assets/jump.js" defer></script>',
+    body.includes(' data-x="') && '<script src="/assets/embed.js" defer></script>',
+  ].filter(Boolean).join('\n')
+  return `<!DOCTYPE html>
+<html lang="ja">
+<head>
+${head}
+</head>
+<body>
+<div class="wrap">
+${body}
+</div>
+${DIALOGS}
+</body>
+</html>
+`
+}
+
+function dayPage(config: Config, entries: Day[], i: number) {
+  const e = entries[i]
+  const month = e.iso.slice(0, 7)
+  const main = e.leadHtml + e.sections.map((s) => `<section>\n${s.headingHtml}${s.bodyHtml}</section>\n`).join('')
+  return page(config, {
+    title: `${e.iso} | ${config.title}`,
+    description: excerpt(e),
+    canonical: dayPath(e.iso),
+    type: 'article',
+    markdown: mdPath(e.iso),
+    body: `<main class="day" data-w="${weekday(e.iso)}">
+<h1><span class="bar" aria-hidden="true">||</span> <time datetime="${e.iso}">${e.iso}</time></h1>
+${main}</main>
+${nav([
+    entries[i - 1] && link(dayPath(entries[i - 1].iso), '前の日'),
+    entries[i + 1] && link(dayPath(entries[i + 1].iso), '次の日'),
+    link(monthPath(month), month),
+    link(mdPath(e.iso), `${e.iso.slice(8)}.md`),
+  ])}`,
+  })
+}
+
+const fold = (summary: string, body: string) => `<details><summary>${summary}</summary>\n<div class="fold">${body}</div></details>\n`
+
+// 一覧の一日ぶん。見出しがあれば見出しごとに、無ければ最初の段落で折りたたむ。
+// 見出しのある日の冒頭の文章は、一覧には出さない。
+function listDay(e: Day) {
+  let html
+  if (e.sections.length) {
+    html = e.sections.map((s) => {
+      const h = noIds(s.headingHtml).trim()
+      return s.body.length ? fold(h, noIds(s.bodyHtml)) : `<div class="nofold">${h}</div>\n`
+    }).join('')
+  } else {
+    const [first, ...rest] = blocks(e.lead)
+    if (!rest.length) html = e.leadHtml
+    else if (first[0].type === 'paragraph_open') html = fold(renderTokens([first[1]], e.env), renderTokens(rest.flat(), e.env))
+    else html = fold(esc(excerpt(e)), e.leadHtml)
+  }
+  return `<section class="row" data-w="${weekday(e.iso)}">
+<a class="row-date" href="${dayPath(e.iso)}" aria-label="${e.iso}"><span class="bar" aria-hidden="true">||</span> ${e.iso.slice(8)}</a>
+<div class="row-body">${html}</div>
+</section>`
+}
+
+function monthPage(config: Config, entries: Day[], months: string[], key: string) {
+  const i = months.indexOf(key)
+  const rows = entries.filter((e) => e.iso.startsWith(key)).reverse()
+  return page(config, {
+    title: `${key} | ${config.title}`,
+    canonical: monthPath(key),
+    body: `<main class="list">
+<h1>${key}</h1>
+${rows.map(listDay).join('\n')}
+</main>
+${nav([
+    months[i - 1] && link(monthPath(months[i - 1]), months[i - 1]),
+    months[i + 1] && link(monthPath(months[i + 1]), months[i + 1]),
+  ])}`,
+  })
+}
+
+const messagePage = (config: Config, title: string, text: string, noindex = false) => page(config, {
+  title: `${title} | ${config.title}`,
+  noindex,
+  body: `<main class="day"><h1>${esc(title)}</h1>\n<p>${text}</p></main>`,
+})
+
+/* ---------------- 検索・RSS ---------------- */
+
+// 一件が一つの見出し。冒頭の文章や見出しのない日は、見出しなしの一件にする。新しい日から並べる。
+function searchIndex(entries: Day[]) {
+  // assets/search.js が読む形
+  const rows: { d: string, h: string, a: string, t: string }[] = []
+  for (const e of [...entries].reverse()) {
+    const lead = plain(e.lead, e.env)
+    if (lead) rows.push({ d: e.iso, h: '', a: '', t: lead })
+    for (const s of e.sections) rows.push({ d: e.iso, h: s.title, a: s.id, t: plain(s.body, e.env) })
+  }
+  return JSON.stringify(rows)
+}
+
+function feed(config: Config, entries: Day[]) {
+  const items = [...entries].reverse().slice(0, 30).map((e) => `  <item>
+    <title>${esc([e.iso, e.sections.map((s) => s.title).join('、')].filter(Boolean).join(' '))}</title>
+    <link>${esc(config.baseUrl + dayPath(e.iso))}</link>
+    <guid>${esc(config.baseUrl + dayPath(e.iso))}</guid>
+    <description>${esc(excerpt(e))}</description>
+    <pubDate>${new Date(`${e.iso}T00:00:00+09:00`).toUTCString()}</pubDate>
+  </item>`).join('\n')
+  // XML に置けない制御文字が原稿に混じっても、RSS 全体が読めなくならないように落とす
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+<channel>
+  <title>${esc(config.title)}</title>
+  <link>${esc(config.baseUrl)}/</link>
+  <description>${esc(config.title)}</description>
+  <language>ja</language>
+${items}
+</channel>
+</rss>
+`.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '')
+}
+
+/* ---------------- 書き出すもの ---------------- */
+
+/** サイトに置くページとデータを全部作る。名前は site/ からのパス。ファイルには書かない */
+export function renderSite(config: Config, entries: Day[], months: string[]): [name: string, data: string | Buffer][] {
+  return [
+    ...months.map((key): [string, string] => [monthPath(key) + 'index.html', monthPage(config, entries, months, key)]),
+    ...entries.map((e, i): [string, string] => [dayPath(e.iso) + 'index.html', dayPage(config, entries, i)]),
+    // 原稿は読んだバイト列をそのまま置く
+    ...entries.map((e): [string, Buffer] => [mdPath(e.iso), e.raw]),
+    ['index.html', months.length ? monthPage(config, entries, months, months.at(-1)!) : messagePage(config, config.title, 'まだ日報がない。')],
+    ['404.html', messagePage(config, '404', `そのページはない。${link('/', '一覧へ')}`, true)],
+    ['feed.xml', feed(config, entries)],
+    ['search.json', searchIndex(entries)],
+    ['days.json', JSON.stringify(entries.map((e) => e.iso))],
+  ]
+}
