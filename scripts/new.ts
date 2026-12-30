@@ -8,11 +8,12 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { dayFile } from './editor.mjs'
+import { dayFile } from './editor.ts'
+import { messageOf } from '../lib/errors.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const d = new Date()
-const pad = (n) => String(n).padStart(2, '0')
+const pad = (n: number) => String(n).padStart(2, '0')
 try {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { date: { type: 'string', short: 'd' } } })
   const file = dayFile(join(root, process.env.NIPPO_CONTENT || 'content'), values.date || `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`)
@@ -25,6 +26,6 @@ try {
   }
   console.log(`${relative(root, file)} ${!had ? 'を作成' : body ? 'に追記' : 'はすでにある'}`)
 } catch (e) {
-  console.error(`new: ${e.message}`)
+  console.error(`new: ${messageOf(e)}`)
   process.exit(1)
 }

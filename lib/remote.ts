@@ -3,26 +3,32 @@
 // 取れなくてもビルドは止めない。失敗は十分だけ覚えておき、保存のたびに待たされないようにする。
 import fs from 'node:fs'
 import path from 'node:path'
+import { messageOf } from './errors.ts'
+
+export interface Card { title: string, desc: string, image: string }
+export interface Post { handle: string, date: string, text: string, media: boolean }
+export interface Size { w: number, h: number }
 
 const UA = { 'user-agent': 'Mozilla/5.0 (compatible; nippo-build)' }
 const RETRY_AFTER = 10 * 60 * 1000
-const failed = new Map()
+const failed = new Map<string, number>()
 
 /** name.json に貯める取得口。fetchOne(key) の結果を key ごとに覚える */
-function cached(dir, name, label, fetchOne) {
+function cached<T>(dir: string, name: string, label: string, fetchOne: (key: string) => Promise<T>) {
   const file = path.join(dir, `${name}.json`)
-  let data = null
-  const load = () => (data ??= fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {})
+  let data: Record<string, T> | null = null
+  // 自分で書いたファイルなので、形は確かめずに読む
+  const load = () => (data ??= fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, T> : {})
   const save = () => {
     fs.mkdirSync(dir, { recursive: true })
     fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n')
   }
   return {
-    get: (key) => load()[key] ?? null,
-    set(key, value) { load()[key] = value; save() },
-    async resolve(keys) {
-      load()
-      const need = [...new Set(keys)].filter((k) => !(k in data) && !(Date.now() - failed.get(`${name}:${k}`) < RETRY_AFTER))
+    get: (key: string): T | null => load()[key] ?? null,
+    set(key: string, value: T) { load()[key] = value; save() },
+    async resolve(keys: string[]) {
+      const data = load()
+      const need = [...new Set(keys)].filter((k) => !(k in data) && !(Date.now() - (failed.get(`${name}:${k}`) ?? NaN) < RETRY_AFTER))
       let got = 0
       await Promise.all(need.map(async (key) => {
         try {
@@ -30,7 +36,7 @@ function cached(dir, name, label, fetchOne) {
           got++
         } catch (e) {
           failed.set(`${name}:${key}`, Date.now())
-          console.warn(`${label}: 取れない ${key}（${e.message}）`)
+          console.warn(`${label}: 取れない ${key}（${messageOf(e)}）`)
         }
       }))
       if (got) save()
@@ -38,7 +44,7 @@ function cached(dir, name, label, fetchOne) {
   }
 }
 
-export function remote(dir) {
+export function remote(dir: string) {
   return {
     cards: cached(dir, 'linkcard', 'カード', fetchOgp),
     posts: cached(dir, 'xpost', 'X', fetchXPost),
@@ -49,7 +55,7 @@ export function remote(dir) {
   }
 }
 
-async function get(url) {
+async function get(url: string) {
   const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10000), headers: UA })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res
@@ -57,7 +63,7 @@ async function get(url) {
 
 /* ---------------- リンクカード ---------------- */
 
-const decodeEntities = (s) => String(s ?? '')
+const decodeEntities = (s: string | undefined) => String(s ?? '')
   .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
   .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
   .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'")
@@ -65,19 +71,19 @@ const decodeEntities = (s) => String(s ?? '')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 
 // Shift_JIS や EUC-JP のページもあるので、宣言された文字コードで読む
-function decodeHtml(buf, type) {
+function decodeHtml(buf: Buffer, type: string) {
   const name = type?.match(/charset=["']?([\w-]+)/i)?.[1]
     || buf.toString('latin1', 0, 4096).match(/<meta[^>]+charset=["']?([\w-]+)/i)?.[1] || 'utf-8'
   try { return new TextDecoder(name).decode(buf) } catch { return buf.toString('utf8') }
 }
 
-export function readOgp(html, base) {
+export function readOgp(html: string, base: string): Card {
   // property= / name= のどちらでも、属性の順が違っても拾う
-  const meta = (name) => {
+  const meta = (name: string) => {
     const tag = html.match(new RegExp(`<meta\\b[^>]*\\b(?:property|name)=["']${name}["'][^>]*>`, 'i'))?.[0]
     return tag?.match(/\bcontent=(?:"([^"]*)"|'([^']*)')/i)?.slice(1).find((v) => v != null)
   }
-  const clean = (s) => decodeEntities(s).replace(/\s+/g, ' ').trim()
+  const clean = (s: string | undefined) => decodeEntities(s).replace(/\s+/g, ' ').trim()
   let image = clean(meta('og:image'))
   try { image = image && new URL(image, base).href } catch { image = '' }
   if (!/^https?:/.test(image)) image = ''
@@ -88,7 +94,7 @@ export function readOgp(html, base) {
   }
 }
 
-async function fetchOgp(url) {
+async function fetchOgp(url: string): Promise<Card> {
   const res = await get(url)
   const type = res.headers.get('content-type') || ''
   if (!/html/i.test(type)) throw new Error(`HTML ではない（${type || '種類不明'}）`)
@@ -101,24 +107,25 @@ async function fetchOgp(url) {
 /* ---------------- X のポスト ---------------- */
 
 // oEmbed は本文・ハンドル・日付だけを返す。画像と動画は入ってこない。
-async function fetchXPost(id) {
+async function fetchXPost(id: string): Promise<Post> {
   const res = await get('https://publish.twitter.com/oembed?omit_script=1&dnt=true&lang=ja&url=' +
     encodeURIComponent(`https://twitter.com/i/status/${id}`))
-  const json = await res.json()
+  const json = await res.json() as { html?: string, author_url?: string }
   const html = String(json.html || '')
   const body = html.match(/<p[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? ''
   const dm = html.match(/<a href="[^"]*"[^>]*>([^<]*)<\/a>\s*<\/blockquote>/)?.[1]?.match(/(\d{4})年(\d{1,2})月(\d{1,2})日/)
 
   // 本文中のリンクは t.co で来る。読めないので元の URL に戻す
   const tco = [...new Set([...body.matchAll(/href="(https:\/\/t\.co\/\w+)"/g)].map((m) => m[1]))]
-  const full = new Map(await Promise.all(tco.map(async (u) => [u, await expandTco(u)])))
+  const full = new Map(await Promise.all(tco.map(async (u): Promise<[string, string]> => [u, await expandTco(u)])))
 
   let media = false
   const text = decodeEntities(body
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<a href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_, href, label) => {
+    .replace(/<a href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_, href: string, label: string) => {
       if (/^pic\.(?:twitter|x)\.com\//.test(label)) { media = true; return '' }
-      return full.get(href) ? ' ' + full.get(href).replace(/^https?:\/\//, '').replace(/\/$/, '') : label
+      const url = full.get(href)
+      return url ? ' ' + url.replace(/^https?:\/\//, '').replace(/\/$/, '') : label
     })
     .replace(/<[^>]+>/g, ''))
     .replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+\n/g, '\n').trim()
@@ -130,7 +137,7 @@ async function fetchXPost(id) {
   }
 }
 
-async function expandTco(url) {
+async function expandTco(url: string): Promise<string> {
   let current = url
   for (let i = 0; i < 3; i++) {
     try {
@@ -147,7 +154,7 @@ async function expandTco(url) {
 /* ---------------- 画像の寸法 ---------------- */
 
 // 読み込み中に文章がずれないよう、width/height を必ず出す。JPEG/PNG のヘッダから読む。
-export function imageSizeOf(buf, label) {
+export function imageSizeOf(buf: Buffer, label: string): Size {
   if (buf.length > 24 && buf.readUInt32BE(0) === 0x89504e47) {
     return { w: buf.readUInt32BE(16), h: buf.readUInt32BE(20) }
   }
@@ -169,12 +176,12 @@ export function imageSizeOf(buf, label) {
   throw new Error(`画像サイズを読めない: ${label}（JPEG/PNG のみ対応）`)
 }
 // APP1 の中身（start〜end）が Exif なら、IFD0 の Orientation（0x0112）を返す。なければ null
-function exifOrientation(buf, start, end) {
+function exifOrientation(buf: Buffer, start: number, end: number): number | null {
   if (end > buf.length || buf.toString('latin1', start, start + 6) !== 'Exif\0\0') return null
   const tiff = start + 6
   const le = buf.toString('latin1', tiff, tiff + 2) === 'II'
-  const u16 = o => le ? buf.readUInt16LE(o) : buf.readUInt16BE(o)
-  const u32 = o => le ? buf.readUInt32LE(o) : buf.readUInt32BE(o)
+  const u16 = (o: number) => le ? buf.readUInt16LE(o) : buf.readUInt16BE(o)
+  const u32 = (o: number) => le ? buf.readUInt32LE(o) : buf.readUInt32BE(o)
   const ifd = tiff + u32(tiff + 4)
   if (ifd + 2 > end) return null
   for (let n = u16(ifd), e = ifd + 2; n > 0 && e + 12 <= end; n--, e += 12) {

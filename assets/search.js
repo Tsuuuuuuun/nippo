@@ -1,36 +1,45 @@
 // 検索。ページに出ているのは末尾の「検索」一語だけで、押すか「/」で覆い（dialog）が開く。
 // /search.json を一度だけ読み、絞り込みはブラウザ側でやる。
 // 動かせないブラウザではボタンを出さない（hidden のまま）ので、引けない窓は残らない。
+/** @typedef {{ d: string, h: string, a: string, t: string }} Hit build.ts の searchIndex が書き出す形 */
+/** @typedef {Hit & { n: string, nh: string }} Row 畳んだ文字を足したもの */
 (() => {
+  /** @type {HTMLButtonElement | null} */
   const trigger = document.querySelector('.search-open');
+  /** @type {HTMLDialogElement | null} */
   const dlg = document.querySelector('dialog.search');
   if (!trigger || !dlg || !dlg.showModal || !window.fetch) return;
-  const input = dlg.querySelector('.search-input');
-  const panel = dlg.querySelector('.search-panel');
+  const input = /** @type {HTMLInputElement} */ (dlg.querySelector('.search-input'));
+  const panel = /** @type {HTMLElement} */ (dlg.querySelector('.search-panel'));
   trigger.hidden = false;
 
   const MAX = 40;     // 出す件数の上限
   const BEFORE = 24;  // 抜粋で当たりの前に残す文字数
   const LEN = 90;     // 抜粋の長さ
 
-  const esc = s => s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  /** @type {Record<string, string>} */
+  const ENTITY = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+  const esc = (/** @type {string} */ s) => s.replace(/[&<>"]/g, c => ENTITY[c]);
 
   // 表記のゆれを畳む（全角半角・大文字小文字・カタカナひらがな）。
   // 一文字ずつ、長さを変えないように畳む。元の文と位置がずれると抜粋と強調の位置が合わなくなる。
-  const kana = c => c >= 'ァ' && c <= 'ヶ' ? String.fromCharCode(c.charCodeAt(0) - 0x60) : c;
-  const norm = s => Array.from(s).map(c => {
+  const kana = (/** @type {string} */ c) => c >= 'ァ' && c <= 'ヶ' ? String.fromCharCode(c.charCodeAt(0) - 0x60) : c;
+  const norm = (/** @type {string} */ s) => Array.from(s).map(c => {
     const n = kana(c.normalize('NFKC').toLowerCase());
     return n.length === c.length ? n : c;
   }).join('');
 
+  /** @type {Row[] | null} */
   let rows = null;
+  /** @type {Promise<void> | null} */
   let loading = null;
   const load = () => loading || (loading = fetch('/search.json')
     .then(r => r.json())
-    .then(list => { rows = list.map(r => ({ ...r, n: norm(r.t), nh: norm(r.h) })); })
+    .then((/** @type {Hit[]} */ list) => { rows = list.map(r => ({ ...r, n: norm(r.t), nh: norm(r.h) })); })
     .catch(() => { rows = []; }));
 
   // 最初に当たった位置の前後を切り出し、その範囲の中の当たりをすべて包む
+  /** @param {Row} row @param {string[]} terms */
   function snippet(row, terms) {
     let at = Infinity;
     for (const t of terms) {
@@ -59,6 +68,7 @@
   }
 
   // 一件が一つの見出し。飛び先は日ページの中のその見出し。
+  /** @param {Row} row @param {string[]} terms */
   function hitHtml(row, terms) {
     return `<a class="hit" href="/${row.d.replaceAll('-', '/')}/${row.a ? '#' + encodeURIComponent(row.a) : ''}">` +
       `<span class="hit-head">${row.d}${row.h ? ' ' + esc(row.h) : ''}</span>` +
@@ -84,15 +94,16 @@
     panel.innerHTML = '';
   }
 
-  function open() {
+  const open = () => {
     if (dlg.open) { input.select(); return; }
     dlg.showModal();
     input.focus();
     input.select();
     load().then(() => { if (input.value.trim()) render(); });
-  }
+  };
 
   const hits = () => [...panel.querySelectorAll('.hit')];
+  /** @param {number} step */
   function move(step) {
     const list = hits();
     if (!list.length) return;
@@ -114,6 +125,7 @@
       e.preventDefault();
       move(e.key === 'ArrowDown' ? 1 : -1);
     } else if (e.key === 'Enter') {
+      /** @type {HTMLAnchorElement | null} */
       const go = panel.querySelector('.hit.is-on') || panel.querySelector('.hit');
       if (go) { e.preventDefault(); location.href = go.href; }
     } else if (e.key === 'Escape') {
@@ -128,7 +140,7 @@
     const cmdK = (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k';
     const slash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey;
     if (!cmdK && !slash) return;
-    const t = e.target;
+    const t = /** @type {HTMLElement} */ (e.target);
     if (!dlg.open && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     if (!dlg.open && document.querySelector('dialog[open]')) return; // 別の覆いが出ているときは拾わない
     e.preventDefault();

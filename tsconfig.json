@@ -1,0 +1,16 @@
+{
+  // 型の検査だけに使う。実行は Node が .ts をそのまま読む（ビルド工程はない）
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "NodeNext",
+    "types": ["node"],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true
+  },
+  "include": ["build.ts", "lib", "scripts/*.ts", "test"]
+}

@@ -3,36 +3,74 @@
 //
 // 流れは三段。
 //   parse()          原稿をトークンにし、いちばん浅い見出しで区切る
-//   （build.mjs がリンクカードや画像の寸法を取りに行き、トークンに結果を書き込む）
+//   （build.ts がリンクカードや画像の寸法を取りに行き、トークンに結果を書き込む）
 //   renderTokens()   HTML にする。日ページと一覧は同じ HTML を使う
 import MarkdownIt from 'markdown-it'
+import type { Env, Token } from 'markdown-it'
+import type { Highlight } from './highlight.ts'
+import type { Card, Post, Size } from './remote.ts'
 
-export const esc = (s) => String(s)
+/** 一行まるごと URL か画像だった行。nippo_block トークンの meta に入る */
+export type Block =
+  | { type: 'figure', src: string, alt: string }
+  | { type: 'youtube', url: string, id: string }
+  | { type: 'x', url: string, id: string }
+  | { type: 'card', url: string }
+
+/** 描画のときに要る、原稿の外のもの。build.ts が日ごとに作る */
+export type RenderEnv = {
+  highlight: Highlight
+  card: (url: string) => Card | null
+  post: (id: string) => Post | null
+  asset: (src: string) => string
+  size: (src: string) => Size | null
+}
+
+export interface Section {
+  id: string
+  title: string
+  heading: Token[]
+  body: Token[]
+}
+
+export interface Parsed {
+  tokens: Token[]
+  lead: Token[]
+  sections: Section[]
+}
+
+// markdown-it の meta と env は中身を問わない型なので、読むところをこの二つに限る
+export const blockOf = (t: Token) => t.meta as Block
+const envOf = (env: Env | undefined) => env as RenderEnv
+
+const attrOf = (t: Token, name: string) => String(t.attrGet(name) ?? '')
+
+export const esc = (s: unknown) => String(s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-const mark = (s) => `<span class="m">${esc(s)}</span>`
-const isRemote = (s) => /^https?:\/\//.test(s)
+const mark = (s: string) => `<span class="m">${esc(s)}</span>`
+const isRemote = (s: string) => /^https?:\/\//.test(s)
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
-// build.mjs や README.md まで URL と見なさないよう、https:// から書いたものだけを拾う
+// build.ts や README.md まで URL と見なさないよう、https:// から書いたものだけを拾う
 md.linkify.set({ fuzzyLink: false, fuzzyEmail: false })
 // 「文章の次の行に ---」を見出しにしない。このサイトの見出しは # だけ
 md.disable('lheading')
 
 /* ---------------- URL だけの行・画像だけの行をブロックにする ---------------- */
 
-export const youtubeId = (s) =>
+export const youtubeId = (s: string) =>
   s.match(/^https?:\/\/(?:youtu\.be\/|(?:www\.|m\.|music\.)?youtube(?:-nocookie)?\.com\/(?:watch\?(?:[^#]*&)?v=|shorts\/|live\/|embed\/|v\/))([\w-]{11})(?![\w-])/)?.[1] || ''
-export const tweetId = (s) =>
+export const tweetId = (s: string) =>
   s.match(/^https?:\/\/(?:www\.|mobile\.)?(?:twitter|x)\.com\/[^/]+\/status(?:es)?\/(\d+)/)?.[1] || ''
 
-function lineBlock(line) {
+function lineBlock(line: Token[]): Block | null {
   const kids = line.filter((t) => !(t.type === 'text' && !t.content.trim()))
   if (kids.length === 1 && kids[0].type === 'image') {
-    return { type: 'figure', src: kids[0].attrGet('src'), alt: kids[0].content }
+    return { type: 'figure', src: attrOf(kids[0], 'src'), alt: kids[0].content }
   }
   if (kids.length === 3 && kids[0].type === 'link_open' && kids[0].info === 'auto') {
-    const url = kids[0].attrGet('href')
+    const url = attrOf(kids[0], 'href')
     if (!isRemote(url)) return null
     if (youtubeId(url)) return { type: 'youtube', url, id: youtubeId(url) }
     if (tweetId(url)) return { type: 'x', url, id: tweetId(url) }
@@ -45,19 +83,19 @@ function lineBlock(line) {
 // 段落を行ごとに見て、一行まるごと URL か画像ならそこだけブロックとして抜き出す。
 // 箇条書きや引用の中は文章の一部なので、いちばん外側の段落だけを対象にする。
 md.core.ruler.push('blocks', (state) => {
-  const out = []
+  const out: Token[] = []
   for (let i = 0; i < state.tokens.length; i++) {
     const open = state.tokens[i]
     if (open.type !== 'paragraph_open' || open.level !== 0) { out.push(open); continue }
     const inline = state.tokens[i + 1]
     const close = state.tokens[i + 2]
     i += 2
-    const lines = [[]]
-    for (const t of inline.children) {
+    const lines: Token[][] = [[]]
+    for (const t of inline.children ?? []) {
       if (t.type === 'softbreak' || t.type === 'hardbreak') lines.push([])
-      else lines.at(-1).push(t)
+      else lines.at(-1)!.push(t)
     }
-    let text = []
+    let text: Token[][] = []
     const flush = () => {
       if (!text.length) return
       const t = new state.Token('inline', '', 0)
@@ -84,10 +122,10 @@ md.core.ruler.push('blocks', (state) => {
 /* ---------------- 描画 ---------------- */
 
 const r = md.renderer.rules
-const attr = (t, name) => esc(t.attrGet(name) ?? '')
+const attr = (t: Token, name: string) => esc(attrOf(t, name))
 
 // 日付が h1 なので、本文の見出しは一段下げる。見た目は記号の数だけが違う
-const hTag = (t) => 'h' + Math.min(6, Number(t.tag.slice(1)) + 1)
+const hTag = (t: Token) => 'h' + Math.min(6, Number(t.tag.slice(1)) + 1)
 r.heading_open = (ts, i) => `<${hTag(ts[i])}${ts[i].attrGet('id') ? ` id="${attr(ts[i], 'id')}"` : ''}>${mark(ts[i].markup)} `
 r.heading_close = (ts, i) => `</${hTag(ts[i])}>\n`
 
@@ -103,7 +141,7 @@ r.code_inline = (ts, i) => `<code>${mark(ts[i].markup)}${esc(ts[i].content)}${ma
 r.fence = (ts, i, o, env) => {
   const t = ts[i]
   const lang = t.info.trim().split(/\s+/)[0]
-  return `<pre>${mark(t.markup + t.info.trim())}\n<code>${env.highlight(t.content.replace(/\n$/, ''), lang)}</code>\n${mark(t.markup)}</pre>\n`
+  return `<pre>${mark(t.markup + t.info.trim())}\n<code>${envOf(env).highlight(t.content.replace(/\n$/, ''), lang)}</code>\n${mark(t.markup)}</pre>\n`
 }
 r.code_block = (ts, i) => `<pre><code>${esc(ts[i].content.replace(/\n$/, ''))}</code></pre>\n`
 r.hr = (ts, i) => `<div class="hr" role="separator">${mark(ts[i].markup)}</div>\n`
@@ -111,7 +149,7 @@ r.hr = (ts, i) => `<div class="hr" role="separator">${mark(ts[i].markup)}</div>\
 r.table_open = () => '<div class="table"><table>\n'
 r.table_close = () => '</table></div>\n'
 // 短いセルは途中で折り返さない。長いセルは、つぶれない幅を残して折り返す（半角で数える）
-const cellWidth = (t) => [...plainInline(t)].reduce((n, c) => n + (c.codePointAt(0) > 0xff ? 2 : 1), 0)
+const cellWidth = (t: Token) => [...plainInline(t)].reduce((n, c) => n + (c.codePointAt(0)! > 0xff ? 2 : 1), 0)
 r.td_open = (ts, i, o, env, self) => {
   const w = cellWidth(ts[i + 1])
   if (w) ts[i].attrSet('class', w <= 20 ? 'short' : 'long')
@@ -119,21 +157,22 @@ r.td_open = (ts, i, o, env, self) => {
 }
 
 r.link_open = (ts, i) => {
-  const href = ts[i].attrGet('href')
+  const href = attrOf(ts[i], 'href')
   return `<a href="${esc(href)}"${isRemote(href) ? ' target="_blank" rel="noopener"' : ''}>`
 }
 
-const img = (src, alt, env, extra = '') => {
+const img = (src: string, alt: string, env: RenderEnv, extra = '') => {
   const url = env.asset(src)
   const size = env.size(src)
   const dim = size ? ` width="${size.w}" height="${size.h}"` : ''
   return `<img src="${esc(url)}"${dim} alt="${esc(alt)}" loading="lazy" decoding="async"${extra}>`
 }
-r.image = (ts, i, o, env) => img(ts[i].attrGet('src'), ts[i].content, env)
+r.image = (ts, i, o, env) => img(attrOf(ts[i], 'src'), ts[i].content, envOf(env))
 
-const src = (url) => `<a class="src" href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>`
-r.nippo_block = (ts, i, o, env) => {
-  const b = ts[i].meta
+const src = (url: string) => `<a class="src" href="${esc(url)}" target="_blank" rel="noopener">${esc(url)}</a>`
+r.nippo_block = (ts, i, o, rawEnv) => {
+  const b = blockOf(ts[i])
+  const env = envOf(rawEnv)
   switch (b.type) {
     case 'figure':
       return `<figure>${img(b.src, b.alt, env)}${b.alt ? `<figcaption>${esc(b.alt)}</figcaption>` : ''}</figure>\n`
@@ -163,13 +202,13 @@ r.nippo_block = (ts, i, o, env) => {
 
 /* ---------------- 原稿を読む ---------------- */
 
-const plainInline = (t) => (t.children || [])
+const plainInline = (t: Token) => (t.children || [])
   .map((c) => c.type === 'softbreak' || c.type === 'hardbreak' ? ' ' : c.content).join('')
 
 // 見出しの文字をそのままアンカーにする。空白だけ - に替え、同じ見出しが二つあれば番号を足す
 function slugger() {
-  const seen = new Map()
-  return (title) => {
+  const seen = new Map<string, number>()
+  return (title: string) => {
     const base = title.trim().replace(/[\s"'<>#%&?]+/g, '-').replace(/^-+|-+$/g, '') || 'section'
     const n = (seen.get(base) || 0) + 1
     seen.set(base, n)
@@ -178,7 +217,7 @@ function slugger() {
 }
 
 /** 原稿を { lead, sections } にする。lead は最初の見出しより前。sections は折りたたみの単位。 */
-export function parse(source) {
+export function parse(source: string): Parsed {
   const tokens = md.parse(source, {})
   const slug = slugger()
   let top = Infinity
@@ -187,13 +226,13 @@ export function parse(source) {
     t.attrSet('id', slug(plainInline(tokens[i + 1])))
     if (t.level === 0) top = Math.min(top, t.markup.length)
   })
-  const lead = []
-  const sections = []
+  const lead: Token[] = []
+  const sections: Section[] = []
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i]
     if (t.type === 'heading_open' && t.level === 0 && t.markup.length === top) {
       sections.push({
-        id: t.attrGet('id'),
+        id: attrOf(t, 'id'),
         title: plainInline(tokens[i + 1]).trim(),
         heading: tokens.slice(i, i + 3),
         body: [],
@@ -206,10 +245,10 @@ export function parse(source) {
   return { tokens, lead, sections }
 }
 
-export const renderTokens = (tokens, env) => md.renderer.render(tokens, md.options, env)
+export const renderTokens = (tokens: Token[], env: RenderEnv): string => md.renderer.render(tokens, md.options, env)
 
 /** 入れ子の子トークンも含めて全部たどる */
-export function* walk(tokens) {
+export function* walk(tokens: Token[]): Generator<Token> {
   for (const t of tokens) {
     yield t
     if (t.children) yield* walk(t.children)
@@ -217,13 +256,13 @@ export function* walk(tokens) {
 }
 
 /** 検索と抜粋に使う、読める文字だけの一本 */
-export function plain(tokens, env) {
-  const out = []
+export function plain(tokens: Token[], env: RenderEnv): string {
+  const out: string[] = []
   for (const t of tokens) {
     if (t.type === 'inline') out.push(plainInline(t))
     else if (t.type === 'fence' || t.type === 'code_block') out.push(t.content)
     else if (t.type === 'nippo_block') {
-      const b = t.meta
+      const b = blockOf(t)
       if (b.type === 'figure') out.push(b.alt)
       else if (b.type === 'x') out.push(env.post(b.id)?.text || b.url)
       else if (b.type === 'card') out.push([env.card(b.url)?.title, env.card(b.url)?.desc, b.url].filter(Boolean).join(' '))
@@ -234,12 +273,12 @@ export function plain(tokens, env) {
 }
 
 /** いちばん外側のブロックごとに分ける（見出しのない日を、最初の段落と残りに分けるため） */
-export function blocks(tokens) {
-  const out = []
+export function blocks(tokens: Token[]): Token[][] {
+  const out: Token[][] = []
   let depth = 0
   for (const t of tokens) {
     if (depth === 0) out.push([])
-    out.at(-1).push(t)
+    out.at(-1)!.push(t)
     depth += t.nesting
   }
   return out

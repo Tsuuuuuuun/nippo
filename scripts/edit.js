@@ -1,22 +1,27 @@
 // 確認サーバが、手元から開いた HTML にだけ差し込む入力欄。site/ には入らない。
 //   「＋」    今日の日報を全文で開く（まだ無ければ空）。n でも開く
 //   「編集」  日ページで、その日の日報を開く
+/** @typedef {{ date: string, rev: string, text: string, exists: boolean }} Day scripts/editor.ts の readDay が返す形 */
 (() => {
   if (!window.fetch || !('showModal' in HTMLDialogElement.prototype)) return
 
   const hereDay = location.pathname.match(/^\/(\d{4})\/(\d{2})\/(\d{2})\/$/)?.slice(1).join('-') || ''
 
+  /** @param {string} path @param {RequestInit} [opts] */
   async function api(path, opts) {
     const res = await fetch('/_write/' + path, opts)
     const body = await res.json().catch(() => ({}))
     if (!res.ok) throw Object.assign(new Error(body.error || `${res.status} ${res.statusText}`), { status: res.status })
     return body
   }
+  // この画面で投げるのは Error だけ。api からのものには status が付く
+  const asError = (/** @type {unknown} */ e) => /** @type {Error & { status?: number }} */ (e)
+  /** @param {string} method @param {unknown} data */
   const send = (method, data) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) })
-  const box = (s) => ({
-    get: (k) => { try { return s().getItem(k) } catch { return null } },
-    set: (k, v) => { try { s().setItem(k, v) } catch {} },
-    del: (k) => { try { s().removeItem(k) } catch {} },
+  const box = (/** @type {() => Storage} */ s) => ({
+    get: (/** @type {string} */ k) => { try { return s().getItem(k) } catch { return null } },
+    set: (/** @type {string} */ k, /** @type {string} */ v) => { try { s().setItem(k, v) } catch {} },
+    del: (/** @type {string} */ k) => { try { s().removeItem(k) } catch {} },
   })
   const drafts = box(() => localStorage)
   const session = box(() => sessionStorage)
@@ -44,15 +49,17 @@
       <input type="file" class="edit-file" accept="image/jpeg,image/png" multiple hidden>
     </dialog>`
   document.body.append(ui)
-  const $ = (name) => ui.querySelector('.edit-' + name)
-  const dlg = ui.querySelector('dialog')
+  /** @type {<T extends HTMLElement = HTMLInputElement>(name: string) => T} */
+  const $ = (name) => /** @type {any} */ (ui.querySelector('.edit-' + name))
+  const dlg = /** @type {HTMLDialogElement} */ (ui.querySelector('dialog'))
+  /** @type {HTMLTextAreaElement} */
   const text = $('text')
 
   /* ---------------- 同期 ---------------- */
 
   // 保存しても自動では公開しない。読み直したあとも、同期するか閉じるまで出しておく
   const PENDING = 'nippo:pending'
-  const toast = (msg, { sync = true, bad = false } = {}) => {
+  const toast = (/** @type {string} */ msg, { sync = true, bad = false } = {}) => {
     $('msg').textContent = msg
     $('sync').hidden = !sync
     $('toast').classList.toggle('is-bad', bad)
@@ -65,12 +72,13 @@
     try {
       const res = await fetch('/_write/deploy', { method: 'POST' })
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText)
+      if (!res.body) throw new Error('応答が空')
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
       for (let rest = ''; ;) {
         const { value, done } = await reader.read()
         if (done) break
         const lines = (rest + value).split('\n')
-        rest = lines.pop()
+        rest = lines.pop() ?? ''
         for (const line of lines) {
           if (line.startsWith('--- ')) ok = line === '--- ok'
           else if (line.trim()) toast(last = line)
@@ -80,41 +88,44 @@
       session.del(PENDING)
       toast('同期した', { sync: false })
     } catch (e) {
-      toast(`同期に失敗した: ${e.message}`, { bad: true })
+      toast(`同期に失敗した: ${asError(e).message}`, { bad: true })
     } finally {
       $('sync').disabled = false
     }
   }
   $('sync').addEventListener('click', sync)
   $('hide').addEventListener('click', () => { session.del(PENDING); $('toast').hidden = true })
-  if (session.get(PENDING)) toast(session.get(PENDING))
+  const pending = session.get(PENDING)
+  if (pending) toast(pending)
 
   /* ---------------- 開く ---------------- */
 
-  let day = null // 開いている日 { date, rev, text, exists }
+  /** @type {Day | null} 開いている日 */
+  let day = null
   let busy = false
   let armed = false
 
-  const note = (msg, bad = false) => {
+  const note = (/** @type {string} */ msg, bad = false) => {
     $('note').textContent = msg
     $('note').classList.toggle('is-bad', bad)
   }
-  const setBusy = (on) => {
+  const setBusy = (/** @type {boolean} */ on) => {
     busy = on
     for (const n of ['save', 'delete', 'photo', 'draft']) $(n).disabled = on
     text.readOnly = on
   }
   const disarm = () => { armed = false; $('delete').textContent = '削除' }
-  const draftKey = () => `nippo:draft:${day.date}`
-  const trim = (s) => s.replace(/\s+$/, '')
+  const draftKey = (/** @type {Day} */ d) => `nippo:draft:${d.date}`
+  const trim = (/** @type {string} */ s) => s.replace(/\s+$/, '')
 
   // 書きかけは入力のたびに残す。スマホではアプリを切り替えただけで消えることがある
   const saveDraft = () => {
     if (!day) return
-    if (trim(text.value) === trim(day.text)) drafts.del(draftKey())
-    else drafts.set(draftKey(), text.value)
+    if (trim(text.value) === trim(day.text)) drafts.del(draftKey(day))
+    else drafts.set(draftKey(day), text.value)
   }
 
+  /** @param {string} [date] 省くと今日 */
   async function open(date) {
     if (dlg.open) return
     day = null
@@ -126,11 +137,13 @@
     dlg.showModal()
     setBusy(true)
     try {
-      day = await api('day' + (date ? `?date=${date}` : ''))
+      /** @type {Day} */
+      const got = await api('day' + (date ? `?date=${date}` : ''))
+      day = got
       $('date').textContent = day.date
       text.value = day.text
       $('delete').hidden = !day.exists
-      const draft = drafts.get(draftKey())
+      const draft = drafts.get(draftKey(day))
       const differs = draft !== null && trim(draft) !== trim(day.text)
       if (differs && !day.exists) text.value = draft // まだ何もない日なら、迷わず続きから
       $('draft').hidden = !(differs && day.exists)
@@ -141,14 +154,15 @@
       text.scrollTop = text.scrollHeight
     } catch (e) {
       // 読めていないまま保存できると、中身を空で上書きしうる。閉じることだけできるようにしておく
-      note(e.message, true)
+      note(asError(e).message, true)
     }
   }
 
   /* ---------------- 保存・削除 ---------------- */
 
-  const done = (msg, to) => {
-    drafts.del(draftKey())
+  /** @param {Day} d @param {string} msg @param {string} to */
+  const done = (d, msg, to) => {
+    drafts.del(draftKey(d))
     session.set(PENDING, msg)
     dlg.close()
     // 一覧からの保存は一覧のまま、日ページではその日へ
@@ -156,21 +170,24 @@
     else location.reload()
   }
 
+  // 済んだときに開いているのが別の日でも取り違えないよう、始めたときの日を渡す
+  /** @param {string} label @param {(d: Day) => Promise<void>} action */
   async function run(label, action) {
     if (busy || !day) return
     setBusy(true)
     note(label)
     try {
-      await action()
+      await action(day)
     } catch (e) {
       setBusy(false)
       // 409: 入力は画面に残す。同じ rev では何度押しても通らない
-      note(e.status === 409 ? `${e.message}。この文章を写してから、閉じて開き直す` : e.message, true)
+      const { status, message } = asError(e)
+      note(status === 409 ? `${message}。この文章を写してから、閉じて開き直す` : message, true)
     }
   }
-  const save = () => run('保存している…', async () => {
-    const { warning } = await api('day', send('POST', { date: day.date, rev: day.rev, text: text.value }))
-    done(warning || `${day.date} を保存した`, hereDay && `/${day.date.replaceAll('-', '/')}/`)
+  const save = () => run('保存している…', async (d) => {
+    const { warning } = await api('day', send('POST', { date: d.date, rev: d.rev, text: text.value }))
+    done(d, warning || `${d.date} を保存した`, hereDay && `/${d.date.replaceAll('-', '/')}/`)
   })
   const remove = () => {
     if (busy || !day) return
@@ -179,14 +196,15 @@
       $('delete').textContent = 'もう一度押すと削除'
       return
     }
-    run('削除している…', async () => {
-      await api('day', send('DELETE', { date: day.date, rev: day.rev }))
-      done(`${day.date} を削除した`, '/')
+    run('削除している…', async (d) => {
+      await api('day', send('DELETE', { date: d.date, rev: d.rev }))
+      done(d, `${d.date} を削除した`, '/')
     })
   }
 
   /* ---------------- 写真 ---------------- */
 
+  /** @param {string} s */
   function insertBlock(s) {
     const before = text.value.slice(0, text.selectionEnd).replace(/\n+$/, '')
     const after = text.value.slice(text.selectionEnd).replace(/^\n+/, '')
@@ -195,8 +213,8 @@
     text.setSelectionRange(head.length, head.length)
     saveDraft()
   }
-  const images = (files) => [...files].filter((f) => f && /^image\/(jpeg|png)$/.test(f.type))
-  const upload = (files) => files.length && run('写真を置いている…', async () => {
+  const images = (/** @type {Iterable<File | null>} */ files) => [...files].filter((f) => f !== null).filter((f) => /^image\/(jpeg|png)$/.test(f.type))
+  const upload = (/** @type {File[]} */ files) => files.length && run('写真を置いている…', async () => {
     try {
       for (const file of files) {
         const { ref } = await api('image', { method: 'POST', headers: { 'Content-Type': file.type }, body: file })
@@ -210,14 +228,14 @@
     text.focus()
   })
   $('photo').addEventListener('click', () => $('file').click())
-  $('file').addEventListener('change', () => upload(images($('file').files)))
+  $('file').addEventListener('change', () => upload(images($('file').files ?? [])))
   text.addEventListener('paste', (e) => {
-    const files = images([...e.clipboardData.items].map((i) => i.getAsFile()))
+    const files = images([...e.clipboardData?.items ?? []].map((i) => i.getAsFile()))
     if (files.length) { e.preventDefault(); upload(files) }
   })
-  text.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault() })
+  text.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault() })
   text.addEventListener('drop', (e) => {
-    const files = images(e.dataTransfer.files)
+    const files = images(e.dataTransfer?.files ?? [])
     if (files.length) { e.preventDefault(); upload(files) }
   })
 
@@ -229,7 +247,8 @@
   $('save').addEventListener('click', save)
   $('delete').addEventListener('click', remove)
   $('draft').addEventListener('click', () => {
-    text.value = drafts.get(draftKey()) ?? text.value
+    if (!day) return
+    text.value = drafts.get(draftKey(day)) ?? text.value
     $('draft').hidden = true
     note('下書きに替えた。保存すると、今の内容と入れ替わる')
     text.focus()
@@ -246,19 +265,21 @@
   })
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'n' || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return
-    if (e.target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return
+    const t = /** @type {HTMLElement} */ (e.target)
+    if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return
     e.preventDefault()
     open()
   })
 
   // iOS ではキーボードが出ても固定した要素は動かない。見えている範囲に高さを合わせる
-  const fit = () => {
-    dlg.style.setProperty('--h', `${Math.round(visualViewport.height)}px`)
-    dlg.style.setProperty('--y', `${Math.round(visualViewport.offsetTop)}px`)
-  }
-  if (window.visualViewport) {
-    visualViewport.addEventListener('resize', fit)
-    visualViewport.addEventListener('scroll', fit)
+  const view = window.visualViewport
+  if (view) {
+    const fit = () => {
+      dlg.style.setProperty('--h', `${Math.round(view.height)}px`)
+      dlg.style.setProperty('--y', `${Math.round(view.offsetTop)}px`)
+    }
+    view.addEventListener('resize', fit)
+    view.addEventListener('scroll', fit)
     fit()
   }
 })()

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // site/ を Cloudflare Workers の Static Assets に直接アップロードする。Cloudflare 側ではビルドを走らせない。
 //
-//   node scripts/deploy.mjs                → site.config.json の worker に公開する
-//   node scripts/deploy.mjs --workers-dev  → <worker>.<subdomain>.workers.dev でも見られるようにする
-//   node scripts/deploy.mjs --dry-run      → 送るファイルの一覧を出して終わる（通信しない）
-//   node scripts/deploy.mjs --force        → 同じ名前の、別のサイトの Worker があっても上書きする
+//   node scripts/deploy.ts                → site.config.json の worker に公開する
+//   node scripts/deploy.ts --workers-dev  → <worker>.<subdomain>.workers.dev でも見られるようにする
+//   node scripts/deploy.ts --dry-run      → 送るファイルの一覧を出して終わる（通信しない）
+//   node scripts/deploy.ts --force        → 同じ名前の、別のサイトの Worker があっても上書きする
 //
 // 元になった日記サイト（hibi）と同じアカウントに置くので、取り違えると日記が日報で上書きされる。
 // そのため Worker 名に既定値を持たせず、このスクリプトが作った印（NIPPO_SITE）のない Worker には触らない。
@@ -29,7 +29,7 @@ const API = 'https://api.cloudflare.com/client/v4'
 const envFile = join(root, '.env')
 if (existsSync(envFile)) process.loadEnvFile(envFile)
 
-const die = (msg) => {
+const die = (msg: string): never => {
   console.error(`deploy: ${msg}`)
   process.exit(1)
 }
@@ -68,7 +68,7 @@ if (!existsSync(join(out, 'index.html'))) {
 
 /* ---------------- ファイルの収集 ---------------- */
 
-const MIME = {
+const MIME: Record<string, string> = {
   '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
   '.xml': 'application/xml', '.json': 'application/json', '.txt': 'text/plain; charset=utf-8',
   // 原稿。text/markdown や種類不明だと、ブラウザが開かずにダウンロードする
@@ -79,11 +79,13 @@ const MIME = {
 }
 
 // Static Assets のハッシュ。base64 にした中身とドットなしの拡張子をつないで sha256 する。
-const assetHash = (base64, ext) =>
+const assetHash = (base64: string, ext: string) =>
   createHash('sha256').update(base64 + ext).digest('hex').slice(0, 32)
 
-function collect(dir) {
-  const files = []
+interface Asset { path: string, hash: string, size: number, type: string, base64: string }
+
+function collect(dir: string): Asset[] {
+  const files: Asset[] = []
   for (const entry of readdirSync(dir)) {
     const abs = join(dir, entry)
     if (statSync(abs).isDirectory()) {
@@ -110,7 +112,17 @@ if (!files.length) die(`${relative(root, out)}/ が空`)
 
 /* ---------------- API ---------------- */
 
-async function api(path, { method = 'POST', auth = token, body, headers = {}, allow404 = false } = {}) {
+interface ApiOptions {
+  method?: string
+  auth?: string
+  body?: string | FormData
+  headers?: Record<string, string>
+  allow404?: boolean
+}
+interface ApiReply { success?: boolean, errors?: { code: number, message: string }[], result?: unknown }
+
+// 応答の形は確かめていない。T の項目はどれも省略可能にして、使う側で無いときを扱う
+async function api<T>(path: string, { method = 'POST', auth = token, body, headers = {}, allow404 = false }: ApiOptions = {}): Promise<T | null> {
   const res = await fetch(API + path, {
     method,
     headers: { authorization: `Bearer ${auth}`, ...headers },
@@ -118,17 +130,17 @@ async function api(path, { method = 'POST', auth = token, body, headers = {}, al
   })
   if (allow404 && res.status === 404) return null
   const text = await res.text()
-  let json
+  let json: ApiReply
   try {
     json = JSON.parse(text)
   } catch {
-    die(`${method} ${path} が JSON を返さなかった（${res.status}）\n${text.slice(0, 400)}`)
+    return die(`${method} ${path} が JSON を返さなかった（${res.status}）\n${text.slice(0, 400)}`)
   }
   if (!res.ok || json.success === false) {
     const errs = (json.errors || []).map((e) => `${e.code}: ${e.message}`).join('\n  ') || text.slice(0, 400)
     die(`${method} ${path} が失敗（${res.status}）\n  ${errs}`)
   }
-  return json.result
+  return json.result as T | null
 }
 
 /* ---------------- 1. マニフェスト ---------------- */
@@ -143,7 +155,7 @@ if (dryRun) {
 
 // 同名の Worker がすでにあるなら、このサイトのものか確かめる。印は下の metadata で付けている。
 // ASSETS の有無だけでは hibi の Worker と見分けられない（同じ作りなので）。
-const existing = await api(`/accounts/${accountId}/workers/scripts/${name}/settings`, {
+const existing = await api<{ bindings?: { type: string, name: string }[] }>(`/accounts/${accountId}/workers/scripts/${name}/settings`, {
   method: 'GET',
   allow404: true,
 })
@@ -161,7 +173,7 @@ if (/^https?:\/\/example\.com/.test(config.baseUrl)) {
 }
 console.log(existing ? `target: ${name}（更新）` : `target: ${name}（新規作成）`)
 
-const session = await api(`/accounts/${accountId}/workers/scripts/${name}/assets-upload-session`, {
+const session = await api<{ jwt?: string, buckets?: string[][] }>(`/accounts/${accountId}/workers/scripts/${name}/assets-upload-session`, {
   body: JSON.stringify({ manifest }),
   headers: { 'content-type': 'application/json' },
 })
@@ -180,13 +192,12 @@ if (buckets.length) {
   for (const bucket of buckets) {
     const form = new FormData()
     for (const hash of bucket) {
-      const file = byHash.get(hash)
-      if (!file) die(`知らないハッシュが返ってきた: ${hash}`)
+      const file = byHash.get(hash) ?? die(`知らないハッシュが返ってきた: ${hash}`)
       // 中身は base64 の文字列そのものを送る（URL の base64=true と対応する）
       form.set(hash, new File([file.base64], hash, { type: file.type }))
     }
-    const result = await api(`/accounts/${accountId}/workers/assets/upload?base64=true`, {
-      auth: session.jwt,
+    const result = await api<{ jwt?: string }>(`/accounts/${accountId}/workers/assets/upload?base64=true`, {
+      auth: session?.jwt,
       body: form,
     })
     // 最後のバケットの応答に完了トークンが入る

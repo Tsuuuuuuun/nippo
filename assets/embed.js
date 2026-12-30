@@ -14,15 +14,16 @@
       box.classList.add('is-live')
     }
   })
+  /** @param {HTMLElement} box */
   const load = (box) => {
     const frame = document.createElement('iframe')
     frame.title = 'X のポスト'
-    frame.src = `https://platform.twitter.com/embed/Tweet.html?id=${encodeURIComponent(box.dataset.x)}&theme=light&dnt=true&lang=ja&hideThread=true`
+    frame.src = `https://platform.twitter.com/embed/Tweet.html?id=${encodeURIComponent(box.dataset.x ?? '')}&theme=light&dnt=true&lang=ja&hideThread=true`
     box.prepend(frame)
     frames.set(box, frame)
   }
   const io = new IntersectionObserver((entries) => {
-    for (const e of entries) if (e.isIntersecting) { io.unobserve(e.target); load(e.target) }
+    for (const e of entries) if (e.isIntersecting) { io.unobserve(e.target); load(/** @type {HTMLElement} */ (e.target)) }
   }, { rootMargin: '400px' })
   document.querySelectorAll('[data-x]').forEach((box) => io.observe(box))
 })()

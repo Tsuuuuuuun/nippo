@@ -4,13 +4,15 @@
 // 覆いの体裁も閉じ方も、呼び出しの鍵があることも、検索（assets/search.js）に揃えてある。
 // ボタンは hidden にしてあり、動かせるときだけ出す（開けない一語をページに残さない）。
 (() => {
+  /** @type {HTMLButtonElement | null} */
   const trigger = document.querySelector('.jump-open');
+  /** @type {HTMLDialogElement | null} */
   const dlg = document.querySelector('dialog.jump');
   if (!trigger || !dlg || !dlg.showModal || !window.fetch) return;
-  const title = dlg.querySelector('.jump-title');
-  const grid = dlg.querySelector('.jump-grid');
-  const prev = dlg.querySelector('.jump-prev');
-  const next = dlg.querySelector('.jump-next');
+  const title = /** @type {HTMLAnchorElement} */ (dlg.querySelector('.jump-title'));
+  const grid = /** @type {HTMLElement} */ (dlg.querySelector('.jump-grid'));
+  const prev = /** @type {HTMLButtonElement} */ (dlg.querySelector('.jump-prev'));
+  const next = /** @type {HTMLButtonElement} */ (dlg.querySelector('.jump-next'));
   trigger.hidden = false;
 
   const DOW = ['日', '月', '火', '水', '木', '金', '土'];
@@ -21,13 +23,16 @@
   const hereDay = here.match(/^\/(\d{4})\/(\d{2})\/(\d{2})\/$/)?.slice(1).join('-') || '';
   const hereMonth = hereDay.slice(0, 7) || here.match(/^\/(\d{4})\/(\d{2})\/$/)?.slice(1).join('-') || '';
 
-  let days = null;    // 記述のある日（Set）
+  /** @type {Set<string>} */
+  let days = new Set(); // 記述のある日（Set）
+  /** @type {string[]} */
   let months = [];    // 記述のある月。暦順
   let cur = '';
+  /** @type {Promise<void> | null} */
   let loading = null;
   const load = () => loading || (loading = fetch('/days.json')
     .then(r => r.json())
-    .then(list => {
+    .then((/** @type {string[]} */ list) => {
       days = new Set(list);
       months = [...new Set(list.map(d => d.slice(0, 7)))];
     })
@@ -55,7 +60,7 @@
   }
 
   // 月の繰りは記述のある月だけを辿る（空の月は出さない）
-  const step = n => {
+  const step = (/** @type {number} */ n) => {
     const to = months[months.indexOf(cur) + n];
     if (!to) return;
     // 焦点が日の上にあったなら、描き直しで消える。新しい月の最初の日に置き直す。
@@ -65,7 +70,7 @@
     if (held) grid.querySelector('a')?.focus();
   };
 
-  function open() {
+  const open = () => {
     if (dlg.open) return;
     dlg.showModal();
     load().then(() => {
@@ -75,9 +80,9 @@
       // 既定では最初の焦点が「‹」に乗って枠が浮く。今いる日（無ければその月の最後の日）に移す。
       // 月を繰るときは焦点をそのまま「‹」「›」に残すので、ここでしかやらない。
       const days = [...grid.querySelectorAll('a')];
-      (grid.querySelector('a.is-here') || days[days.length - 1] || prev).focus();
+      /** @type {HTMLElement} */ (grid.querySelector('a.is-here') || days[days.length - 1] || prev).focus();
     });
-  }
+  };
 
   trigger.addEventListener('click', open);
   prev.addEventListener('click', () => step(-1));
@@ -99,7 +104,7 @@
     // 文字を打っている最中と、別の覆いが出ているときは拾わない
     if (e.key !== 'd' || e.metaKey || e.ctrlKey || e.altKey) return;
     if (document.querySelector('dialog[open]')) return;
-    const t = e.target;
+    const t = /** @type {HTMLElement} */ (e.target);
     if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
     e.preventDefault();
     open();

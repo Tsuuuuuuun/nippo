@@ -1,0 +1,15 @@
+{
+  // ブラウザにそのまま配る JS。変換せずに置くので .js のまま、検査だけかける
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleDetection": "force",
+    "types": [],
+    "allowJs": true,
+    "checkJs": true,
+    "strict": true,
+    "noEmit": true
+  },
+  "include": ["assets/*.js", "scripts/edit.js"]
+}

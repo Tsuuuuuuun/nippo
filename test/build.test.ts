@@ -1,13 +1,14 @@
 import { test, before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { renderTokens, parse, youtubeId, tweetId } from '../lib/markdown.mjs'
-import { readOgp } from '../lib/remote.mjs'
-import { readDay, writeDay, dayFile } from '../scripts/editor.mjs'
+import { renderTokens, parse, youtubeId, tweetId } from '../lib/markdown.ts'
+import type { RenderEnv } from '../lib/markdown.ts'
+import { readOgp } from '../lib/remote.ts'
+import { readDay, writeDay, dayFile } from '../scripts/editor.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const tmp = mkdtempSync(join(tmpdir(), 'nippo-test-'))
@@ -15,14 +16,16 @@ const content = join(tmp, 'content')
 const site = join(tmp, 'site')
 const cache = join(tmp, 'cache')
 const env = { ...process.env, NIPPO_CONTENT: content, NIPPO_OUT: site, NIPPO_CACHE: cache }
-const put = (date, text) => {
+const put = (date: string, text: string) => {
   const file = join(content, ...date.split('-')) + '.md'
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, text)
 }
-const page = (p) => readFileSync(join(site, p), 'utf8')
+const page = (p: string) => readFileSync(join(site, p), 'utf8')
 const base = JSON.parse(readFileSync(join(root, 'site.config.json'), 'utf8')).baseUrl.replace(/\/+$/, '')
 const CARD = 'https://card.invalid/page'
+// 取れなかったときの出方を見るので、ビルドからは外に出さない。取れるものは cache に置いておく
+const OFFLINE = 'data:text/javascript,globalThis.fetch=async()=>{throw new Error("offline")}'
 
 const FULL = `冒頭の文章。\r
 
@@ -67,7 +70,7 @@ before(() => {
   put('2026-12-30', FULL)
   put('2026-12-31', '  \n')
   put('2026-02-30', '無い日付')
-  const r = spawnSync(process.execPath, ['build.mjs'], { cwd: root, env, encoding: 'utf8' })
+  const r = spawnSync(process.execPath, ['--import', OFFLINE, 'build.ts'], { cwd: root, env, encoding: 'utf8' })
   assert.equal(r.status, 0, r.stderr)
 })
 after(() => rmSync(tmp, { recursive: true, force: true }))
@@ -101,7 +104,7 @@ test('カード・埋め込み・取れなかったリンク', () => {
 test('一覧は details で開閉し、id を持たず、冒頭の文章を出さない', () => {
   const html = page('2026/12/index.html')
   const main = html.slice(html.indexOf('<main'), html.indexOf('</main>'))
-  assert.equal(main.match(/<details>/g).length, 4)
+  assert.equal(main.match(/<details>/g)?.length, 4)
   assert.ok(!/ id="/.test(main))
   assert.ok(!main.includes('冒頭の文章'))
   assert.match(main, /<div class="nofold"><h2><span class="m">#<\/span> 空の見出し/)
@@ -114,7 +117,8 @@ test('トップは最新の月で、正規 URL は月のページ', () => {
   assert.ok(page('index.html').includes(`rel="canonical" href="${base}/2026/12/"`))
 })
 test('同じ見出しにも別のアンカーが付き、検索から飛べる', () => {
-  const rows = JSON.parse(page('search.json')).filter((r) => r.d === '2026-12-30' && r.a)
+  const all: { d: string, a: string }[] = JSON.parse(page('search.json'))
+  const rows = all.filter((r) => r.d === '2026-12-30' && r.a)
   assert.equal(new Set(rows.map((r) => r.a)).size, rows.length)
   for (const r of rows) assert.ok(page('2026/12/30/index.html').includes(` id="${r.a}"`), r.a)
 })
@@ -124,7 +128,7 @@ test('日ページの移動は、無い側を出さない', () => {
   assert.ok(page('2026/12/29/index.html').includes('href="/2026/11/30/">前の日'))
 })
 test('公開するファイルに、書く画面が入らない', () => {
-  for (const f of readdirSync(site, { recursive: true })) {
+  for (const f of readdirSync(site, { recursive: true, encoding: 'utf8' })) {
     if (/\.(html|js|css)$/.test(f)) assert.ok(!page(f).includes('_write'), f)
   }
 })
@@ -134,11 +138,11 @@ test('URL の見分け', () => {
   assert.equal(youtubeId('https://notyoutube.com/watch?v=dQw4w9WgXcQ'), '')
   assert.equal(tweetId('https://twitter.com/a/status/20?s=1'), '20')
   assert.equal(tweetId('https://netflix.com/a/status/20'), '')
-  const kinds = (s) => parse(s).tokens.map((t) => t.meta?.type || t.type)
+  const kinds = (s: string) => parse(s).tokens.map((t) => t.meta?.type || t.type)
   assert.deepEqual(kinds('https://example.com/a'), ['card'])
   assert.deepEqual(kinds('見る https://example.com/a'), ['paragraph_open', 'inline', 'paragraph_close'])
   assert.deepEqual(kinds('build.mjs と README.md'), ['paragraph_open', 'inline', 'paragraph_close'])
-  assert.equal(parse('README.md').tokens[1].children.length, 1)
+  assert.equal(parse('README.md').tokens[1].children?.length, 1)
 })
 test('OGP は属性の順やアポストロフィに左右されない', () => {
   assert.deepEqual(readOgp(`<meta content="It's &amp; ok" property="og:title"><meta property='og:image' content='/a.png'>`, 'https://e.com/x/'),
@@ -159,13 +163,13 @@ test('日付でない値で、content/ の外に出られない', () => {
 
 test('確認サーバ：保存・409・別サイトからの書き込み・.md の形式', async () => {
   const port = 18000 + Math.floor(Math.random() * 2000)
-  const child = spawn(process.execPath, ['build.mjs', '--watch'], { cwd: root, env: { ...env, NIPPO_CONTENT: join(tmp, 'srv'), NIPPO_OUT: join(tmp, 'srv-site'), PORT: String(port) } })
+  const child = spawn(process.execPath, ['build.ts', '--watch'], { cwd: root, env: { ...env, NIPPO_CONTENT: join(tmp, 'srv'), NIPPO_OUT: join(tmp, 'srv-site'), PORT: String(port) } })
   try {
-    await new Promise((ok, ng) => { child.stdout.on('data', (d) => String(d).includes('watching') && ok()); child.on('exit', ng) })
+    await new Promise<void>((ok, ng) => { child.stdout.on('data', (d) => String(d).includes('watching') && ok()); child.on('exit', ng) })
     const base = `http://localhost:${port}`
     assert.ok((await (await fetch(base)).text()).includes('まだ日報がない'))
-    const post = (data, headers = {}) => fetch(`${base}/_write/day`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(data) })
-    const day = await (await fetch(`${base}/_write/day?date=2026-12-30`)).json()
+    const post = (data: unknown, headers: Record<string, string> = {}) => fetch(`${base}/_write/day`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(data) })
+    const day = await (await fetch(`${base}/_write/day?date=2026-12-30`)).json() as { exists: boolean }
     assert.equal(day.exists, false)
     assert.equal((await post({ date: '2026-12-30', rev: '', text: '悪' }, { origin: 'https://evil.example' })).status, 403)
     assert.equal((await post({ date: '2026-12-30', rev: '', text: '# 書いた' })).status, 200)
@@ -186,9 +190,9 @@ test('公開は、worker が無い・hibi のとき止まる', () => {
   writeFileSync(join(copy, 'site', '30.md'), 'x')
   cpSync(join(root, 'scripts'), join(copy, 'scripts'), { recursive: true })
   writeFileSync(join(copy, 'package.json'), '{"type":"module"}')
-  const run = (config) => {
+  const run = (config: object) => {
     writeFileSync(join(copy, 'site.config.json'), JSON.stringify(config))
-    return spawnSync(process.execPath, ['scripts/deploy.mjs', '--dry-run'], { cwd: copy, encoding: 'utf8' })
+    return spawnSync(process.execPath, ['scripts/deploy.ts', '--dry-run'], { cwd: copy, encoding: 'utf8' })
   }
   assert.match(run({}).stderr, /worker/)
   assert.match(run({ worker: 'hibi' }).stderr, /日記サイトを上書き/)
@@ -198,8 +202,27 @@ test('公開は、worker が無い・hibi のとき止まる', () => {
   assert.ok(existsSync(join(copy, 'site')))
 })
 
+// 起動するファイル名は文字列なので、型の検査では間違いに気づけない。
+// worker を hibi にした写しで動かし、deploy.ts が通信の前に断るところまでを見る。
+test('画面の「同期」から公開のスクリプトが動く', async () => {
+  const copy = join(tmp, 'sync')
+  mkdirSync(copy)
+  for (const f of ['build.ts', 'lib', 'scripts', 'assets', 'package.json']) cpSync(join(root, f), join(copy, f), { recursive: true })
+  symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'))
+  writeFileSync(join(copy, 'site.config.json'), JSON.stringify({ title: 't', worker: 'hibi' }))
+  const port = 20000 + Math.floor(Math.random() * 2000)
+  const { NIPPO_CONTENT, NIPPO_OUT, NIPPO_CACHE, ...rest } = env
+  const child = spawn(process.execPath, ['build.ts', '--watch'], { cwd: copy, env: { ...rest, PORT: String(port) } })
+  try {
+    await new Promise<void>((ok, ng) => { child.stdout.on('data', (d) => String(d).includes('watching') && ok()); child.on('exit', ng) })
+    const out = await (await fetch(`http://localhost:${port}/_write/deploy`, { method: 'POST' })).text()
+    assert.match(out, /日記サイトを上書き/)
+    assert.match(out, /--- ng\n$/)
+  } finally { child.kill() }
+})
+
 test('表は両端の | がなくても表になり、長さでセルの折り返しを分ける', () => {
-  const html = (s) => renderTokens(parse(s).tokens, {})
+  const html = (s: string) => renderTokens(parse(s).tokens, {} as RenderEnv) // 表だけなら env は使われない
   const rows = ['方法 | 向き', '--- | ---', '速い | 最初の描画に間に合わせたいもの']
   const out = html(rows.join('\n'))
   assert.match(out, /<td class="short">速い<\/td>\s*<td class="long">/)

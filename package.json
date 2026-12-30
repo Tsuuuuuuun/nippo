@@ -3,18 +3,23 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "scripts": {
-    "build": "node build.mjs",
-    "dev": "node build.mjs --watch",
-    "new": "node scripts/new.mjs",
-    "ref": "node scripts/ref.mjs",
-    "test": "node --test",
-    "deploy": "node build.mjs && node scripts/deploy.mjs"
+    "build": "node build.ts",
+    "dev": "node build.ts --watch",
+    "new": "node scripts/new.ts",
+    "ref": "node scripts/ref.ts",
+    "check": "tsc -p . && tsc -p tsconfig.browser.json",
+    "test": "npm run check && node --test",
+    "deploy": "node build.ts && node scripts/deploy.ts"
   },
   "dependencies": {
     "markdown-it": "^15.3.0",
     "shiki": "^4.8.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^7.1.2"
   }
 }

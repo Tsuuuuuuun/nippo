@@ -4,7 +4,7 @@
 
 ## quick start
 
-Node.js 22 以上が要る。
+Node.js 22.18 以上が要る（`.ts` をそのまま実行する）。
 
 ```sh
 pnpm install
@@ -41,7 +41,7 @@ Cloudflare Workers に置く。
 
 1. `site.config.json` の `baseUrl` を公開する URL に直す
 2. `.env.example` を `.env` に写して値を入れる。日記サイトの `.env` はコピーしない
-3. `npm run build && node scripts/deploy.mjs --dry-run` で、送るファイルを見る（通信しない）
+3. `npm run build && node scripts/deploy.ts --dry-run` で、送るファイルを見る（通信しない）
 4. `npm run deploy`
 
 独自ドメインは、Cloudflare の画面で Worker に付ける。
@@ -57,8 +57,10 @@ Cloudflare Workers に置く。
 
 ## 中身
 
-- `build.mjs` … 原稿 → `site/`
+- `build.ts` … 原稿 → `site/`
 - `lib/` … Markdown、コードの色分け、カードと埋め込みの取得（`.cache/` に覚える）
 - `assets/` … 公開するサイトの CSS・JS・アイコン
 - `scripts/` … 公開、書く画面、`new`、`ref`
-- `test/` … `npm test`
+- `test/` … `npm test`（型の検査もここで走る。それだけなら `npm run check`）
+
+Node は型を読み飛ばすだけで、間違っていても動く。直したら `npm test` を通す。ブラウザに配る `assets/*.js` と `scripts/edit.js` は、変換せずに置くので `.js` のまま検査する。
