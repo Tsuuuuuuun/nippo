@@ -215,9 +215,14 @@ if (!completion) die('完了トークンが返ってこなかった')
 
 // アセットにない URL も含めてすべてアセットルータに渡す。
 // html_handling / not_found_handling の解決（末尾スラッシュ、404.html）はここで効く。
+// 原稿（.md）は、アップロード時に付けた charset が配信で落ちて文字化けするので、ここで付け直す。
 const worker = `export default {
-  fetch(request, env) {
-    return env.ASSETS.fetch(request)
+  async fetch(request, env) {
+    const res = await env.ASSETS.fetch(request)
+    if (res.headers.get('content-type') !== 'text/plain') return res
+    const fixed = new Response(res.body, res)
+    fixed.headers.set('content-type', 'text/plain; charset=utf-8')
+    return fixed
   },
 }
 `
@@ -236,6 +241,8 @@ const metadata = {
       html_handling: 'auto-trailing-slash',
       // どのアセットにも当たらない URL に 404.html を返す
       not_found_handling: '404-page',
+      // ファイルがある URL は Worker を通らずに配信される。原稿だけは上の Worker を先に通す
+      run_worker_first: ['/*.md'],
     },
   },
 }
