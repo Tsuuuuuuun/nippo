@@ -32,6 +32,7 @@ a:hover { text-decoration-thickness: 2px; }
 
 h1, h2, h3, h4, h5, h6 { margin: 0; font: inherit; font-weight: 700; }
 h1 { margin-bottom: 28px; }
+.site { font-weight: 400; }
 strong { font-weight: 700; }
 em { font-style: normal; }
 code, pre { font: inherit; }

@@ -112,9 +112,12 @@ test('一覧は details で開閉し、id を持たず、冒頭の文章を出�
   assert.ok(main.includes('<summary>最初の段落。</summary>'))
   assert.ok(page('2026/11/index.html').includes('<p>一段落だけ。</p>'))
 })
-test('トップは最新の月で、正規 URL は月のページ', () => {
-  assert.equal(page('index.html'), page('2026/12/index.html'))
-  assert.ok(page('index.html').includes(`rel="canonical" href="${base}/2026/12/"`))
+test('ホームは最新の日で、正規 URL は日ページ。サイト名はホームでだけリンクにしない', () => {
+  const site = '<a class="site" href="/">'
+  assert.equal(page('index.html'), page('2026/12/30/index.html').replace(/<a class="site" href="\/">(.*?)<\/a>/, '<span class="site">$1</span>'))
+  assert.ok(page('index.html').includes(`rel="canonical" href="${base}/2026/12/30/"`))
+  assert.ok(!page('index.html').includes(site))
+  for (const p of ['2026/12/29/index.html', '2026/12/index.html', '404.html']) assert.ok(page(p).includes(`<h1>${site}`), p)
 })
 test('同じ見出しにも別のアンカーが付き、検索から飛べる', () => {
   const all: { d: string, a: string }[] = JSON.parse(page('search.json'))

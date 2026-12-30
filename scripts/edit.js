@@ -5,7 +5,9 @@
 (() => {
   if (!window.fetch || !('showModal' in HTMLDialogElement.prototype)) return
 
-  const hereDay = location.pathname.match(/^\/(\d{4})\/(\d{2})\/(\d{2})\/$/)?.slice(1).join('-') || ''
+  // 出ている日。ホームも最新の日を出すので、パスではなく日付の見出しから取る
+  const hereDay = /** @type {HTMLTimeElement | null} */ (document.querySelector('main.day h1 time'))?.dateTime || ''
+  const atHome = location.pathname === '/'
 
   /** @param {string} path @param {RequestInit} [opts] */
   async function api(path, opts) {
@@ -165,7 +167,7 @@
     drafts.del(draftKey(d))
     session.set(PENDING, msg)
     dlg.close()
-    // 一覧からの保存は一覧のまま、日ページではその日へ
+    // ホームと一覧からの保存はそのまま、日ページではその日へ
     if (to && to !== location.pathname) location.assign(to)
     else location.reload()
   }
@@ -187,7 +189,7 @@
   }
   const save = () => run('保存している…', async (d) => {
     const { warning } = await api('day', send('POST', { date: d.date, rev: d.rev, text: text.value }))
-    done(d, warning || `${d.date} を保存した`, hereDay && `/${d.date.replaceAll('-', '/')}/`)
+    done(d, warning || `${d.date} を保存した`, atHome || !hereDay ? '' : `/${d.date.replaceAll('-', '/')}/`)
   })
   const remove = () => {
     if (busy || !day) return

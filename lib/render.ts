@@ -146,7 +146,12 @@ ${DIALOGS}
 `
 }
 
-function dayPage(config: Config, entries: Day[], i: number) {
+// どのページも「nippo || 日付」で始める。サイト名はホームへのリンクで、ホームでだけただの文字にする
+const heading = (config: Config, text: string, home = false) =>
+  `<h1>${home ? `<span class="site">${esc(config.title)}</span>` : `<a class="site" href="/">${esc(config.title)}</a>`} <span class="bar" aria-hidden="true">||</span> ${text}</h1>`
+
+// ホームは、いちばん新しい日のページをそのまま出す。正規の URL はその日のページ
+function dayPage(config: Config, entries: Day[], i: number, home = false) {
   const e = entries[i]
   const month = e.iso.slice(0, 7)
   const main = e.leadHtml + e.sections.map((s) => `<section>\n${s.headingHtml}${s.bodyHtml}</section>\n`).join('')
@@ -157,7 +162,7 @@ function dayPage(config: Config, entries: Day[], i: number) {
     type: 'article',
     markdown: mdPath(e.iso),
     body: `<main class="day" data-w="${weekday(e.iso)}">
-<h1><span class="bar" aria-hidden="true">||</span> <time datetime="${e.iso}">${e.iso}</time></h1>
+${heading(config, `<time datetime="${e.iso}">${e.iso}</time>`, home)}
 ${main}</main>
 ${nav([
     entries[i - 1] && link(dayPath(entries[i - 1].iso), '前の日'),
@@ -198,7 +203,7 @@ function monthPage(config: Config, entries: Day[], months: string[], key: string
     title: `${key} | ${config.title}`,
     canonical: monthPath(key),
     body: `<main class="list">
-<h1>${key}</h1>
+${heading(config, key)}
 ${rows.map(listDay).join('\n')}
 </main>
 ${nav([
@@ -208,10 +213,16 @@ ${nav([
   })
 }
 
-const messagePage = (config: Config, title: string, text: string, noindex = false) => page(config, {
-  title: `${title} | ${config.title}`,
-  noindex,
-  body: `<main class="day"><h1>${esc(title)}</h1>\n<p>${text}</p></main>`,
+// 日報が一つもないときのホーム
+const emptyPage = (config: Config) => page(config, {
+  title: config.title,
+  body: `<main class="day"><h1><span class="site">${esc(config.title)}</span></h1>\n<p>まだ日報がない。</p></main>`,
+})
+
+const notFoundPage = (config: Config) => page(config, {
+  title: `404 | ${config.title}`,
+  noindex: true,
+  body: `<main class="day">${heading(config, '404')}\n<p>そのページはない。</p></main>`,
 })
 
 /* ---------------- 検索・RSS ---------------- */
@@ -259,8 +270,8 @@ export function renderSite(config: Config, entries: Day[], months: string[]): [n
     ...entries.map((e, i): [string, string] => [dayPath(e.iso) + 'index.html', dayPage(config, entries, i)]),
     // 原稿は読んだバイト列をそのまま置く
     ...entries.map((e): [string, Buffer] => [mdPath(e.iso), e.raw]),
-    ['index.html', months.length ? monthPage(config, entries, months, months.at(-1)!) : messagePage(config, config.title, 'まだ日報がない。')],
-    ['404.html', messagePage(config, '404', `そのページはない。${link('/', '一覧へ')}`, true)],
+    ['index.html', entries.length ? dayPage(config, entries, entries.length - 1, true) : emptyPage(config)],
+    ['404.html', notFoundPage(config)],
     ['feed.xml', feed(config, entries)],
     ['search.json', searchIndex(entries)],
     ['days.json', JSON.stringify(entries.map((e) => e.iso))],
