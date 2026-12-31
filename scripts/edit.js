@@ -1,6 +1,7 @@
 // 確認サーバが、手元から開いた HTML にだけ差し込む入力欄。site/ には入らない。
-//   「＋」    今日の日報を全文で開く（まだ無ければ空）。n でも開く
-//   「編集」  日ページで、その日の日報を開く
+// 見出しの右の道具（検索・日付）に、手元でだけ二つ足す。
+//   「＋」    今日の日報を全文で開く（まだ無ければ空）。n でも開く。今日が出ているページでは出さない
+//   「鉛筆」  出ている日の日報を開く
 //   日付（d）の暦で、空の日を押すとその日を開く（公開サイトでは押せない）
 // 保存しても閉じない。一日の中で何度も書き足すので、閉じるまで開いたままにする。
 // 閉じたとき、書いた日が出ているページなら読み直し、そうでなければその日のページへ移る。
@@ -12,6 +13,8 @@
   const hereDay = /** @type {HTMLTimeElement | null} */ (document.querySelector('main.day time[datetime]'))?.dateTime || ''
   const atHome = location.pathname === '/'
   const dayPage = (/** @type {string} */ date) => `/${date.replaceAll('-', '/')}/`
+  // 今日かどうかはサーバの時計で決まる（date を省いた GET）。ここでは「＋」を出すかにだけ使う
+  const today = new Date().toLocaleDateString('sv-SE')
 
   /** @param {string} path @param {RequestInit} [opts] */
   async function api(path, opts) {
@@ -34,14 +37,25 @@
 
   /* ---------------- 要素 ---------------- */
 
+  // 絵は lib/render.ts の検索・日付と同じ描き方
+  const icon = (/** @type {string} */ d) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`
+  const tools = document.querySelector('nav.tools') ?? document.body.appendChild(Object.assign(document.createElement('nav'), { className: 'tools' }))
+  tools.insertAdjacentHTML('beforeend',
+    (hereDay ? `<button type="button" class="edit-this" aria-label="この日を書く" title="この日を書く">${icon('<path d="M4 20h4L18.5 9.5a2.12 2.12 0 0 0-3-3L5 17z"/><path d="M13.5 6.5l3 3"/>')}</button>` : '')
+    + (hereDay !== today ? `<button type="button" class="edit-new" aria-label="今日を書く" title="今日を書く（n）">${icon('<path d="M12 5v14M5 12h14"/>')}</button>` : ''))
+  // 保存したことと「同期」は、見出しのすぐ下の行に出す
+  const toastEl = document.createElement('p')
+  toastEl.className = 'edit-toast'
+  toastEl.setAttribute('role', 'status')
+  toastEl.hidden = true
+  toastEl.innerHTML = '<span class="edit-msg"></span> <button type="button" class="edit-sync">同期</button> <button type="button" class="edit-hide" aria-label="閉じる">×</button>'
+  const head = document.querySelector('header.head')
+  if (head) head.after(toastEl)
+  else document.body.prepend(toastEl)
+
   const ui = document.createElement('div')
   ui.className = 'edit-ui'
   ui.innerHTML = `
-    <div class="edit-bar">
-      <span class="edit-toast" role="status" hidden><span class="edit-msg"></span> <button type="button" class="edit-sync">同期</button> <button type="button" class="edit-hide" aria-label="閉じる">×</button></span>
-      ${hereDay ? '<button type="button" class="edit-this">編集</button>' : ''}
-      <button type="button" class="edit-new" aria-label="今日の日報を書く">＋</button>
-    </div>
     <dialog class="edit" aria-label="日報を書く">
       <div class="edit-head"><strong class="edit-date"></strong><span class="edit-note" aria-live="polite"></span></div>
       <textarea class="edit-text" aria-label="本文" autocapitalize="off" spellcheck="false"></textarea>
@@ -56,7 +70,7 @@
     </dialog>`
   document.body.append(ui)
   /** @type {<T extends HTMLElement = HTMLInputElement>(name: string) => T} */
-  const $ = (name) => /** @type {any} */ (ui.querySelector('.edit-' + name))
+  const $ = (name) => /** @type {any} */ (document.querySelector('.edit-' + name))
   const dlg = /** @type {HTMLDialogElement} */ (ui.querySelector('dialog'))
   /** @type {HTMLTextAreaElement} */
   const text = $('text')
@@ -271,8 +285,8 @@
 
   /* ---------------- 操作 ---------------- */
 
-  $('new').addEventListener('click', () => open())
-  ui.querySelector('.edit-this')?.addEventListener('click', () => open(hereDay))
+  document.querySelector('.edit-new')?.addEventListener('click', () => open())
+  document.querySelector('.edit-this')?.addEventListener('click', () => open(hereDay))
   $('close').addEventListener('click', () => dlg.close())
   $('save').addEventListener('click', save)
   $('delete').addEventListener('click', remove)

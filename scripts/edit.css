@@ -1,12 +1,11 @@
 /* 書く画面の見た目。scripts/edit.js と対で、確認サーバが手元にだけ差し込む。 */
-.edit-bar { position: fixed; right: 0; bottom: 0; left: 0; display: flex; justify-content: flex-end; align-items: center; gap: 2ch; padding: 12px max(24px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) 24px; pointer-events: none; }
-.edit-bar > * { pointer-events: auto; background: #FFFFFF; padding: 4px 8px; }
-.edit-bar button { min-height: 36px; text-decoration: underline; text-underline-offset: .25em; }
-.edit-bar .edit-new { min-width: 44px; min-height: 44px; background: #111111; color: #FFFFFF; text-decoration: none; }
-.edit-toast { margin-right: auto; min-width: 0; }
+/* 書くボタンは見出しの右の道具（.tools）に入るので、見た目はそちらに従う */
+/* 保存したことと「同期」は、見出しのすぐ下の行 */
+.edit-toast { margin: -16px 0 28px; }
 .edit-toast[hidden] { display: none; }
-.edit-ui .is-bad { color: #B8321F; }
-.edit-ui button:disabled { color: var(--gray); cursor: default; }
+.edit-toast button { min-height: 36px; text-decoration: underline; text-underline-offset: .25em; }
+.edit-toast.is-bad, .edit-note.is-bad { color: #B8321F; }
+.edit-toast button:disabled, dialog.edit button:disabled { color: var(--gray); cursor: default; }
 /* 暦の空の日。薄いままだが押せる。乗せると濃くなる */
 .jump-grid button.d { opacity: 1; }
 .jump-grid button.d:hover, .jump-grid button.d:focus-visible { color: var(--ink); }
