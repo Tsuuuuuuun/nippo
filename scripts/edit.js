@@ -1,6 +1,7 @@
 // 確認サーバが、手元から開いた HTML にだけ差し込む入力欄。site/ には入らない。
 //   「＋」    今日の日報を全文で開く（まだ無ければ空）。n でも開く
 //   「編集」  日ページで、その日の日報を開く
+//   日付（d）の暦で、空の日を押すとその日を開く（公開サイトでは押せない）
 // 保存しても閉じない。一日の中で何度も書き足すので、閉じるまで開いたままにする。
 // 閉じたとき、書いた日が出ているページなら読み直し、そうでなければその日のページへ移る。
 /** @typedef {{ date: string, rev: string, text: string, exists: boolean }} Day scripts/editor.ts の readDay が返す形 */
@@ -292,6 +293,28 @@
     }
     if (e.target !== text) e.stopPropagation() // 後ろの検索（/）や日付（d）を開かせない
   })
+  // 暦（assets/jump.js）は空の日を押せない span で描く。手元では、描かれるたびに押せる button に替える
+  const jump = /** @type {HTMLDialogElement | null} */ (document.querySelector('dialog.jump'))
+  const grid = jump?.querySelector('.jump-grid')
+  if (jump && grid) {
+    new MutationObserver(() => {
+      for (const s of grid.querySelectorAll('span.d[data-date]')) {
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = 'd'
+        b.dataset.date = s.getAttribute('data-date') ?? ''
+        b.title = 'この日を書く'
+        b.textContent = s.textContent
+        s.replaceWith(b)
+      }
+    }).observe(grid, { childList: true })
+    jump.addEventListener('click', (e) => {
+      const b = /** @type {HTMLElement} */ (e.target).closest('button.d[data-date]')
+      if (!(b instanceof HTMLElement) || !b.dataset.date) return
+      jump.close()
+      open(b.dataset.date)
+    })
+  }
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'n' || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('dialog[open]')) return
     const t = /** @type {HTMLElement} */ (e.target)
