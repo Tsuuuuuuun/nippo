@@ -119,6 +119,15 @@ test('ホームは最新の日で、正規 URL は日ページ。サイト名は
   assert.ok(!page('index.html').includes(site))
   for (const p of ['2026/12/29/index.html', '2026/12/index.html', '404.html']) assert.ok(page(p).includes(`<h1>${site}`), p)
 })
+test('年ページは月ごとの行に日を並べ、見出しの日付は上の段だけがリンク', () => {
+  const year = page('2026/index.html')
+  assert.ok(year.indexOf('href="/2026/12/"') < year.indexOf('href="/2026/11/"'), '新しい月が上')
+  assert.match(year, /<a href="\/2026\/12\/29\/"[^>]*>29<\/a> <a href="\/2026\/12\/30\/"[^>]*>30<\/a>/)
+  const sep = '<span class="bar" aria-hidden="true">/</span>'
+  assert.ok(year.includes(`<span class="bar" aria-hidden="true">||</span> 2026</h1>`))
+  assert.ok(page('2026/12/index.html').includes(`<a href="/2026/">2026</a> ${sep} 12</h1>`))
+  assert.ok(page('2026/12/30/index.html').includes(`<time datetime="2026-12-30"><a href="/2026/">2026</a> ${sep} <a href="/2026/12/">12</a> ${sep} 30</time></h1>`))
+})
 test('同じ見出しにも別のアンカーが付き、検索から飛べる', () => {
   const all: { d: string, a: string }[] = JSON.parse(page('search.json'))
   const rows = all.filter((r) => r.d === '2026-12-30' && r.a)

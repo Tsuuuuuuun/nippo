@@ -3,6 +3,7 @@ import path from 'node:path'
 
 export const dayPath = (iso: string) => `/${iso.replaceAll('-', '/')}/`
 export const monthPath = (key: string) => `/${key.replace('-', '/')}/`
+export const yearPath = (year: string) => `/${year}/`
 export const mdPath = (iso: string) => `/${iso.replaceAll('-', '/')}.md`
 
 /** 画面に出すときの短いパス。root の外なら、そのまま返す */

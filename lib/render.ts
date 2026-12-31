@@ -8,7 +8,7 @@ import { messageOf } from './errors.ts'
 import { highlighter } from './highlight.ts'
 import { renderTokens, plain, blocks, blockOf, walk, esc, isRemote } from './markdown.ts'
 import type { RenderEnv, Section } from './markdown.ts'
-import { dayPath, mdPath, monthPath } from './paths.ts'
+import { dayPath, mdPath, monthPath, yearPath } from './paths.ts'
 import { imageSizeOf } from './remote.ts'
 import type { Store } from './remote.ts'
 
@@ -150,6 +150,15 @@ ${DIALOGS}
 const heading = (config: Config, text: string, home = false) =>
   `<h1>${home ? `<span class="site">${esc(config.title)}</span>` : `<a class="site" href="/">${esc(config.title)}</a>`} <span class="bar" aria-hidden="true">||</span> ${text}</h1>`
 
+// 日付は「2026 / 12 / 31」と区切り、いま居る段より上をリンクにする。見出しがそのまま、ここまでの道になる。
+// 日ページなら年と月が、月ページなら年がリンク。年ページはただの文字。
+const SEP = ' <span class="bar" aria-hidden="true">/</span> '
+const trail = (key: string) => {
+  const parts = key.split('-')
+  const hrefs = [yearPath(parts[0]), monthPath(parts.slice(0, 2).join('-'))]
+  return parts.map((p, i) => i < parts.length - 1 ? link(hrefs[i], p) : esc(p)).join(SEP)
+}
+
 // ホームは、いちばん新しい日のページをそのまま出す。正規の URL はその日のページ
 function dayPage(config: Config, entries: Day[], i: number, home = false) {
   const e = entries[i]
@@ -162,7 +171,7 @@ function dayPage(config: Config, entries: Day[], i: number, home = false) {
     type: 'article',
     markdown: mdPath(e.iso),
     body: `<main class="day" data-w="${weekday(e.iso)}">
-${heading(config, `<time datetime="${e.iso}">${e.iso}</time>`, home)}
+${heading(config, `<time datetime="${e.iso}">${trail(e.iso)}</time>`, home)}
 ${main}</main>
 ${nav([
     entries[i - 1] && link(dayPath(entries[i - 1].iso), '前の日'),
@@ -203,12 +212,33 @@ function monthPage(config: Config, entries: Day[], months: string[], key: string
     title: `${key} | ${config.title}`,
     canonical: monthPath(key),
     body: `<main class="list">
-${heading(config, key)}
+${heading(config, trail(key))}
 ${rows.map(listDay).join('\n')}
 </main>
 ${nav([
     months[i - 1] && link(monthPath(months[i - 1]), months[i - 1]),
     months[i + 1] && link(monthPath(months[i + 1]), months[i + 1]),
+  ])}`,
+  })
+}
+
+// 年の一覧。月ごとに一行で、その月の日を暦の順に並べる。行の形は月の一覧と同じ。
+function yearPage(config: Config, entries: Day[], months: string[], years: string[], year: string) {
+  const i = years.indexOf(year)
+  const rows = months.filter((m) => m.startsWith(year)).reverse().map((m) => `<section class="row">
+<a class="row-date" href="${monthPath(m)}" aria-label="${m}"><span class="bar" aria-hidden="true">||</span> ${m.slice(5)}</a>
+<div class="row-body days">${entries.filter((e) => e.iso.startsWith(m)).map((e) => `<a href="${dayPath(e.iso)}" aria-label="${e.iso}">${e.iso.slice(8)}</a>`).join(' ')}</div>
+</section>`)
+  return page(config, {
+    title: `${year} | ${config.title}`,
+    canonical: yearPath(year),
+    body: `<main class="list">
+${heading(config, trail(year))}
+${rows.join('\n')}
+</main>
+${nav([
+    years[i - 1] && link(yearPath(years[i - 1]), years[i - 1]),
+    years[i + 1] && link(yearPath(years[i + 1]), years[i + 1]),
   ])}`,
   })
 }
@@ -265,7 +295,9 @@ ${items}
 
 /** サイトに置くページとデータを全部作る。名前は site/ からのパス。ファイルには書かない */
 export function renderSite(config: Config, entries: Day[], months: string[]): [name: string, data: string | Buffer][] {
+  const years = [...new Set(months.map((m) => m.slice(0, 4)))]
   return [
+    ...years.map((y): [string, string] => [yearPath(y) + 'index.html', yearPage(config, entries, months, years, y)]),
     ...months.map((key): [string, string] => [monthPath(key) + 'index.html', monthPage(config, entries, months, key)]),
     ...entries.map((e, i): [string, string] => [dayPath(e.iso) + 'index.html', dayPage(config, entries, i)]),
     // 原稿は読んだバイト列をそのまま置く

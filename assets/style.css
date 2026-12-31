@@ -112,6 +112,8 @@ figcaption { color: var(--gray); }
 .row-date:hover { text-decoration: underline; }
 .row-body { flex: 1; min-width: 0; }
 .row-body > :last-child, .fold > :last-child { margin-bottom: 0; }
+/* 年の一覧。月の行に、その月の日を並べる */
+.days { display: flex; flex-wrap: wrap; gap: 0 2ch; }
 
 summary { list-style: none; cursor: pointer; }
 summary::-webkit-details-marker { display: none; }
