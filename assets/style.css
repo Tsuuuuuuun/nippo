@@ -31,7 +31,12 @@ a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
 h1, h2, h3, h4, h5, h6 { margin: 0; font: inherit; font-weight: 700; }
-h1 { margin-bottom: 28px; }
+/* 見出しの行。左に「nippo || 道」、右に検索と日付 */
+.head { display: flex; justify-content: space-between; align-items: center; gap: 2ch; margin-bottom: 28px; }
+.tools { display: flex; flex: none; margin-right: -6px; }
+.tools button { padding: 6px; line-height: 0; color: var(--gray); }
+.tools button:hover, .tools button:focus-visible { color: var(--ink); }
+.tools svg { width: 18px; height: 18px; }
 .site { font-weight: 400; }
 strong { font-weight: 700; }
 em { font-style: normal; }
@@ -133,8 +138,6 @@ details[open] { margin-bottom: 28px; }
 .list + .nav { margin-top: 56px; }
 button, input { font: inherit; color: inherit; }
 button { padding: 0; border: 0; background: none; cursor: pointer; }
-.nav button { text-decoration: underline; text-underline-offset: .25em; }
-.nav button:hover { text-decoration-thickness: 2px; }
 
 dialog.search, dialog.jump {
   width: min(720px, calc(100vw - 32px));

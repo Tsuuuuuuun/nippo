@@ -115,12 +115,12 @@ test('一覧は details で開閉し、id を持たず、冒頭の文章を出�
 test('ホームは最新の日を、サイト名だけの見出しと、日ページへの日付の行で出す', () => {
   const site = '<a class="site" href="/">'
   const home = page('index.html')
-  assert.match(home, /<h1><span class="site">[^<]+<\/span><\/h1>\n<p class="date"><a class="row-date" href="\/2026\/12\/30\/">/)
+  assert.match(home, /<h1><span class="site">[^<]+<\/span><\/h1><nav class="tools"[\s\S]*?<\/header>\n<p class="date"><a class="row-date" href="\/2026\/12\/30\/">/)
   assert.ok(home.includes(`rel="canonical" href="${base}/"`))
   assert.ok(!home.includes(site))
   // 日付の行から下は、日ページの見出しから下と同じ
   const after = (h: string, mark: string) => h.slice(h.indexOf(mark) + mark.length)
-  assert.equal(after(home, '</p>\n'), after(page('2026/12/30/index.html'), '</h1>\n'))
+  assert.equal(after(home, '</p>\n'), after(page('2026/12/30/index.html'), '</header>\n'))
   for (const p of ['2026/12/29/index.html', '2026/12/index.html', '2026/index.html', '404.html']) assert.ok(page(p).includes(`<h1>${site}`), p)
 })
 test('年ページは月ごとの行に日を並べ、見出しの日付は上の段だけがリンク', () => {
@@ -142,6 +142,11 @@ test('日ページの移動は、無い側を出さない', () => {
   assert.ok(!page('2026/12/30/index.html').includes('次の日'))
   assert.ok(!page('2026/11/30/index.html').includes('前の日'))
   assert.ok(page('2026/12/29/index.html').includes('href="/2026/11/30/">前の日'))
+  // 月へは見出しから上がるので、末尾には出さない。検索と日付は見出しの行にある
+  const html = page('2026/12/29/index.html')
+  assert.ok(!html.includes('>2026-12</a>'))
+  assert.ok(html.indexOf('class="search-open"') < html.indexOf('<p>'))
+  assert.ok(!html.includes('<nav class="nav" aria-label="移動"></nav>'))
 })
 test('公開するファイルに、書く画面が入らない', () => {
   for (const f of readdirSync(site, { recursive: true, encoding: 'utf8' })) {

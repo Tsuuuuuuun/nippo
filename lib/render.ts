@@ -87,9 +87,18 @@ const excerpt = (e: Day) => {
 /* ---------------- ページ ---------------- */
 
 const link = (href: string, label: string) => `<a href="${esc(href)}">${esc(label)}</a>`
-// 検索と日付移動はスクリプトが動いたときだけ出す（開けない語を残さない）
-const TOOLS = '<button class="search-open" type="button" hidden>検索</button><button class="jump-open" type="button" hidden>日付</button>'
-const nav = (items: (string | undefined)[]) => `<nav class="nav" aria-label="移動">${items.filter(Boolean).join('')}${TOOLS}</nav>`
+// 検索と日付移動。見出しの右に置き、スクリプトが動いたときだけ出す（開けない印を残さない）。
+// 絵は線だけの一筆書きで、文字と同じ色と太さ
+const ICON = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`
+const TOOLS = '<nav class="tools" aria-label="道具">'
+  + `<button class="search-open" type="button" hidden aria-label="検索" title="検索（/）">${ICON('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/>')}</button>`
+  + `<button class="jump-open" type="button" hidden aria-label="日付" title="日付（d）">${ICON('<rect x="3.5" y="5" width="17" height="15.5" rx="1.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>')}</button>`
+  + '</nav>'
+// 末尾の移動。無ければ出さない
+const nav = (items: (string | undefined)[]) => {
+  const list = items.filter(Boolean)
+  return list.length ? `<nav class="nav" aria-label="移動">${list.join('')}</nav>` : ''
+}
 
 const DIALOGS = `<dialog class="search" aria-label="本文を検索"><input class="search-input" type="search" placeholder="検索" aria-label="本文を検索" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="search-panel" hidden></div></dialog>
 <dialog class="jump" aria-label="日付で移る"><div class="jump-head"><button class="jump-prev" type="button" aria-label="前の月">&lt;</button><a class="jump-title"></a><button class="jump-next" type="button" aria-label="次の月">&gt;</button></div><div class="jump-grid"></div></dialog>`
@@ -149,8 +158,8 @@ ${DIALOGS}
 // どのページも「nippo || 日付」で始める。サイト名はホームへのリンク。
 // ホームは根で、上に辿る道が無いので、サイト名だけをただの文字で出す
 const heading = (config: Config, text: string) =>
-  `<h1><a class="site" href="/">${esc(config.title)}</a> <span class="bar" aria-hidden="true">||</span> ${text}</h1>`
-const rootHeading = (config: Config) => `<h1><span class="site">${esc(config.title)}</span></h1>`
+  `<header class="head"><h1><a class="site" href="/">${esc(config.title)}</a> <span class="bar" aria-hidden="true">||</span> ${text}</h1>${TOOLS}</header>`
+const rootHeading = (config: Config) => `<header class="head"><h1><span class="site">${esc(config.title)}</span></h1>${TOOLS}</header>`
 
 // 日付は「2026 / 12 / 31」と区切り、いま居る段より上をリンクにする。見出しがそのまま、ここまでの道になる。
 // 日ページなら年と月が、月ページなら年がリンク。年ページはただの文字。
@@ -165,7 +174,6 @@ const trail = (key: string) => {
 // ホームの見出しはサイト名だけにし、日付は本文の頭の行（一覧の行と同じ形）にして、その日のページへのリンクにする
 function dayPage(config: Config, entries: Day[], i: number, home = false) {
   const e = entries[i]
-  const month = e.iso.slice(0, 7)
   const date = `<time datetime="${e.iso}">${home ? e.iso.split('-').join(SEP) : trail(e.iso)}</time>`
   const head = home
     ? `${rootHeading(config)}\n<p class="date"><a class="row-date" href="${dayPath(e.iso)}"><span class="bar" aria-hidden="true">||</span> ${date}</a></p>`
@@ -183,7 +191,6 @@ ${main}</main>
 ${nav([
     entries[i - 1] && link(dayPath(entries[i - 1].iso), '前の日'),
     entries[i + 1] && link(dayPath(entries[i + 1].iso), '次の日'),
-    link(monthPath(month), month),
     link(mdPath(e.iso), `${e.iso.slice(8)}.md`),
   ])}`,
   })
