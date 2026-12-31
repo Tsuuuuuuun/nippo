@@ -5,8 +5,8 @@
 (() => {
   if (!window.fetch || !('showModal' in HTMLDialogElement.prototype)) return
 
-  // 出ている日。ホームも最新の日を出すので、パスではなく日付の見出しから取る
-  const hereDay = /** @type {HTMLTimeElement | null} */ (document.querySelector('main.day h1 time'))?.dateTime || ''
+  // 出ている日。ホームも最新の日を出すので、パスではなく日付（見出し、ホームでは日付の行）から取る
+  const hereDay = /** @type {HTMLTimeElement | null} */ (document.querySelector('main.day time[datetime]'))?.dateTime || ''
   const atHome = location.pathname === '/'
 
   /** @param {string} path @param {RequestInit} [opts] */
