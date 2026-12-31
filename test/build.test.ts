@@ -112,12 +112,16 @@ test('一覧は details で開閉し、id を持たず、冒頭の文章を出�
   assert.ok(main.includes('<summary>最初の段落。</summary>'))
   assert.ok(page('2026/11/index.html').includes('<p>一段落だけ。</p>'))
 })
-test('ホームは最新の日で、正規 URL は日ページ。サイト名はホームでだけリンクにしない', () => {
+test('ホームは最新の日を、サイト名だけの見出しと、日ページへの日付の行で出す', () => {
   const site = '<a class="site" href="/">'
-  assert.equal(page('index.html'), page('2026/12/30/index.html').replace(/<a class="site" href="\/">(.*?)<\/a>/, '<span class="site">$1</span>'))
-  assert.ok(page('index.html').includes(`rel="canonical" href="${base}/2026/12/30/"`))
-  assert.ok(!page('index.html').includes(site))
-  for (const p of ['2026/12/29/index.html', '2026/12/index.html', '404.html']) assert.ok(page(p).includes(`<h1>${site}`), p)
+  const home = page('index.html')
+  assert.match(home, /<h1><span class="site">[^<]+<\/span><\/h1>\n<p class="date"><a class="row-date" href="\/2026\/12\/30\/">/)
+  assert.ok(home.includes(`rel="canonical" href="${base}/"`))
+  assert.ok(!home.includes(site))
+  // 日付の行から下は、日ページの見出しから下と同じ
+  const after = (h: string, mark: string) => h.slice(h.indexOf(mark) + mark.length)
+  assert.equal(after(home, '</p>\n'), after(page('2026/12/30/index.html'), '</h1>\n'))
+  for (const p of ['2026/12/29/index.html', '2026/12/index.html', '2026/index.html', '404.html']) assert.ok(page(p).includes(`<h1>${site}`), p)
 })
 test('年ページは月ごとの行に日を並べ、見出しの日付は上の段だけがリンク', () => {
   const year = page('2026/index.html')

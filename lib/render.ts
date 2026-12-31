@@ -146,9 +146,11 @@ ${DIALOGS}
 `
 }
 
-// どのページも「nippo || 日付」で始める。サイト名はホームへのリンクで、ホームでだけただの文字にする
-const heading = (config: Config, text: string, home = false) =>
-  `<h1>${home ? `<span class="site">${esc(config.title)}</span>` : `<a class="site" href="/">${esc(config.title)}</a>`} <span class="bar" aria-hidden="true">||</span> ${text}</h1>`
+// どのページも「nippo || 日付」で始める。サイト名はホームへのリンク。
+// ホームは根で、上に辿る道が無いので、サイト名だけをただの文字で出す
+const heading = (config: Config, text: string) =>
+  `<h1><a class="site" href="/">${esc(config.title)}</a> <span class="bar" aria-hidden="true">||</span> ${text}</h1>`
+const rootHeading = (config: Config) => `<h1><span class="site">${esc(config.title)}</span></h1>`
 
 // 日付は「2026 / 12 / 31」と区切り、いま居る段より上をリンクにする。見出しがそのまま、ここまでの道になる。
 // 日ページなら年と月が、月ページなら年がリンク。年ページはただの文字。
@@ -159,19 +161,24 @@ const trail = (key: string) => {
   return parts.map((p, i) => i < parts.length - 1 ? link(hrefs[i], p) : esc(p)).join(SEP)
 }
 
-// ホームは、いちばん新しい日のページをそのまま出す。正規の URL はその日のページ
+// 日ページ。ホームにも、いちばん新しい日を同じ中身で出す。
+// ホームの見出しはサイト名だけにし、日付は本文の頭の行（一覧の行と同じ形）にして、その日のページへのリンクにする
 function dayPage(config: Config, entries: Day[], i: number, home = false) {
   const e = entries[i]
   const month = e.iso.slice(0, 7)
+  const date = `<time datetime="${e.iso}">${home ? e.iso.split('-').join(SEP) : trail(e.iso)}</time>`
+  const head = home
+    ? `${rootHeading(config)}\n<p class="date"><a class="row-date" href="${dayPath(e.iso)}"><span class="bar" aria-hidden="true">||</span> ${date}</a></p>`
+    : heading(config, date)
   const main = e.leadHtml + e.sections.map((s) => `<section>\n${s.headingHtml}${s.bodyHtml}</section>\n`).join('')
   return page(config, {
-    title: `${e.iso} | ${config.title}`,
+    title: home ? config.title : `${e.iso} | ${config.title}`,
     description: excerpt(e),
-    canonical: dayPath(e.iso),
-    type: 'article',
+    canonical: home ? '/' : dayPath(e.iso),
+    type: home ? 'website' : 'article',
     markdown: mdPath(e.iso),
     body: `<main class="day" data-w="${weekday(e.iso)}">
-${heading(config, `<time datetime="${e.iso}">${trail(e.iso)}</time>`, home)}
+${head}
 ${main}</main>
 ${nav([
     entries[i - 1] && link(dayPath(entries[i - 1].iso), '前の日'),
@@ -246,7 +253,7 @@ ${nav([
 // 日報が一つもないときのホーム
 const emptyPage = (config: Config) => page(config, {
   title: config.title,
-  body: `<main class="day"><h1><span class="site">${esc(config.title)}</span></h1>\n<p>まだ日報がない。</p></main>`,
+  body: `<main class="day">${rootHeading(config)}\n<p>まだ日報がない。</p></main>`,
 })
 
 const notFoundPage = (config: Config) => page(config, {
