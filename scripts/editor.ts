@@ -213,7 +213,8 @@ async function route(
     // 書けた時点で保存は済んでいる。ビルドだけ失敗したら、そのことを分けて伝える
     let warning: string | undefined
     try { await rebuild() } catch (e) { warning = `保存はできたが、ビルドに失敗した: ${messageOf(e)}` }
-    return json(res, 200, { ok: true, warning })
+    // 画面は開いたまま書き足せるので、保存したあとの中身と rev を返す
+    return json(res, 200, { ...readDay(content, data.date), ok: true, warning })
   }
 
   if (is('POST', 'image')) {

@@ -1,6 +1,8 @@
 // 確認サーバが、手元から開いた HTML にだけ差し込む入力欄。site/ には入らない。
 //   「＋」    今日の日報を全文で開く（まだ無ければ空）。n でも開く
 //   「編集」  日ページで、その日の日報を開く
+// 保存しても閉じない。一日の中で何度も書き足すので、閉じるまで開いたままにする。
+// 閉じたとき、書いた日が出ているページなら読み直し、そうでなければその日のページへ移る。
 /** @typedef {{ date: string, rev: string, text: string, exists: boolean }} Day scripts/editor.ts の readDay が返す形 */
 (() => {
   if (!window.fetch || !('showModal' in HTMLDialogElement.prototype)) return
@@ -8,6 +10,7 @@
   // 出ている日。ホームも最新の日を出すので、パスではなく日付（見出し、ホームでは日付の行）から取る
   const hereDay = /** @type {HTMLTimeElement | null} */ (document.querySelector('main.day time[datetime]'))?.dateTime || ''
   const atHome = location.pathname === '/'
+  const dayPage = (/** @type {string} */ date) => `/${date.replaceAll('-', '/')}/`
 
   /** @param {string} path @param {RequestInit} [opts] */
   async function api(path, opts) {
@@ -106,6 +109,8 @@
   let day = null
   let busy = false
   let armed = false
+  /** 閉じたときの行き先。空なら動かない。今いる場所なら読み直す */
+  let leaveTo = ''
 
   const note = (/** @type {string} */ msg, bad = false) => {
     $('note').textContent = msg
@@ -131,6 +136,7 @@
   async function open(date) {
     if (dlg.open) return
     day = null
+    leaveTo = ''
     disarm()
     text.value = ''
     $('date').textContent = date || ''
@@ -162,14 +168,10 @@
 
   /* ---------------- 保存・削除 ---------------- */
 
-  /** @param {Day} d @param {string} msg @param {string} to */
-  const done = (d, msg, to) => {
-    drafts.del(draftKey(d))
-    session.set(PENDING, msg)
-    dlg.close()
-    // ホームと一覧からの保存はそのまま、日ページではその日へ
-    if (to && to !== location.pathname) location.assign(to)
-    else location.reload()
+  const leave = () => {
+    if (!leaveTo) return
+    if (leaveTo === location.pathname) location.reload()
+    else location.assign(leaveTo)
   }
 
   // 済んだときに開いているのが別の日でも取り違えないよう、始めたときの日を渡す
@@ -181,16 +183,39 @@
     try {
       await action(day)
     } catch (e) {
-      setBusy(false)
       // 409: 入力は画面に残す。同じ rev では何度押しても通らない
       const { status, message } = asError(e)
       note(status === 409 ? `${message}。この文章を写してから、閉じて開き直す` : message, true)
+    } finally {
+      setBusy(false)
     }
   }
   const save = () => run('保存している…', async (d) => {
-    const { warning } = await api('day', send('POST', { date: d.date, rev: d.rev, text: text.value }))
-    done(d, warning || `${d.date} を保存した`, atHome || !hereDay ? '' : `/${d.date.replaceAll('-', '/')}/`)
+    if (d.exists && trim(text.value) === trim(d.text)) { note('変わっていない'); return }
+    /** @type {Day & { warning?: string }} */
+    const got = await api('day', send('POST', { date: d.date, rev: d.rev, text: text.value }))
+    drafts.del(draftKey(d))
+    day = { date: got.date, rev: got.rev, text: got.text, exists: got.exists }
+    $('delete').hidden = false
+    const msg = got.warning || `${d.date} を保存した`
+    session.set(PENDING, msg)
+    note(got.warning || '保存した', Boolean(got.warning))
+    // 書いた日がこのページに出ている（ホームなら最新になる、一覧ならその中にある）なら読み直す
+    const stay = atHome ? d.date >= hereDay : dayPage(d.date).startsWith(location.pathname)
+    leaveTo = stay ? location.pathname : dayPage(d.date)
+    text.focus()
   })
+  // 消した日のページは無くなる。その月へ上がり、月ごと無くなっていたらさらに上へ
+  /** @param {string} date */
+  async function afterDelete(date) {
+    const [y, m] = date.split('-')
+    const up = [`/${y}/${m}/`, `/${y}/`, '/']
+    const here = location.pathname
+    /** @type {unknown} */
+    const list = await fetch('/days.json').then((r) => r.json()).catch(() => null)
+    const has = (/** @type {string} */ p) => p === '/' || !Array.isArray(list) || list.some((iso) => dayPage(String(iso)).startsWith(p))
+    return [here === dayPage(date) ? up[0] : here, ...up].find(has) ?? '/'
+  }
   const remove = () => {
     if (busy || !day) return
     if (!armed) {
@@ -200,7 +225,10 @@
     }
     run('削除している…', async (d) => {
       await api('day', send('DELETE', { date: d.date, rev: d.rev }))
-      done(d, `${d.date} を削除した`, '/')
+      drafts.del(draftKey(d))
+      session.set(PENDING, `${d.date} を削除した`)
+      leaveTo = await afterDelete(d.date)
+      dlg.close()
     })
   }
 
@@ -225,7 +253,6 @@
     } finally {
       $('file').value = ''
     }
-    setBusy(false)
     note('')
     text.focus()
   })
@@ -257,7 +284,7 @@
   })
   text.addEventListener('input', () => { saveDraft(); disarm() })
   dlg.addEventListener('cancel', (e) => { if (busy && day) e.preventDefault() })
-  dlg.addEventListener('close', () => setBusy(false))
+  dlg.addEventListener('close', () => { setBusy(false); leave() })
   dlg.addEventListener('keydown', (e) => {
     if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === 'Enter' || e.key.toLowerCase() === 's')) {
       e.preventDefault()

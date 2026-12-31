@@ -193,13 +193,15 @@ test('確認サーバ：保存・409・別サイトからの書き込み・.md �
     const day = await (await fetch(`${base}/_write/day?date=2026-12-30`)).json() as { exists: boolean }
     assert.equal(day.exists, false)
     assert.equal((await post({ date: '2026-12-30', rev: '', text: '悪' }, { origin: 'https://evil.example' })).status, 403)
-    assert.equal((await post({ date: '2026-12-30', rev: '', text: '# 書いた' })).status, 200)
+    const saved = await (await post({ date: '2026-12-30', rev: '', text: '# 書いた' })).json() as { exists: boolean, rev: string, text: string }
+    assert.deepEqual([saved.exists, saved.text], [true, '# 書いた\n']) // 開いたまま書き足せるよう、保存したあとの中身と rev が返る
     assert.equal((await post({ date: '2026-12-30', rev: '', text: '上書き' })).status, 409)
+    assert.equal((await post({ date: '2026-12-30', rev: saved.rev, text: '# 書いた\n\n足した' })).status, 200)
     const html = await (await fetch(`${base}/2026/12/30/`)).text()
     assert.ok(html.includes('書いた') && html.includes('/_write/edit.js'))
     const md = await fetch(`${base}/2026/12/30.md`)
     assert.equal(md.headers.get('content-type'), 'text/plain; charset=utf-8')
-    assert.equal(await md.text(), '# 書いた\n')
+    assert.equal(await md.text(), '# 書いた\n\n足した\n')
     assert.equal((await fetch(`${base}/_write/deploy`, { method: 'POST' })).status, 403)
   } finally { child.kill() }
 })
