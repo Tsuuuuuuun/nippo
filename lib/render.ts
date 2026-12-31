@@ -1,6 +1,7 @@
 // 描画。集めた原稿から、一覧・日ページ・検索・RSS を作る。
 //   prepare()     外から要るものをそろえ、本文を HTML にする
 //   renderSite()  書き出すファイルの中身を返す
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Entry } from './collect.ts'
@@ -8,14 +9,15 @@ import { messageOf } from './errors.ts'
 import { highlighter } from './highlight.ts'
 import { renderTokens, plain, blocks, blockOf, walk, esc, isRemote } from './markdown.ts'
 import type { RenderEnv, Section } from './markdown.ts'
-import { dayPath, mdPath, monthPath, yearPath } from './paths.ts'
+import { ogPng } from './og.ts'
+import { dayPath, mdPath, monthPath, ogPath, yearPath } from './paths.ts'
 import { imageSizeOf } from './remote.ts'
 import type { Store } from './remote.ts'
 
 export interface Config { title: string, baseUrl: string }
 
 /** 本文を HTML にし終えた一日。ページ・検索・RSS はこれだけを受け取る */
-export interface Day extends Entry { env: RenderEnv, leadHtml: string, sections: DaySection[] }
+export interface Day extends Entry { env: RenderEnv, leadHtml: string, sections: DaySection[], og: Buffer | null }
 interface DaySection extends Section { headingHtml: string, bodyHtml: string }
 
 const weekday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay()
@@ -26,8 +28,8 @@ const weekday = (iso: string) => new Date(`${iso}T00:00:00Z`).getUTCDay()
 const localImage = (content: string, iso: string, src: string) => path.join(content, iso.slice(0, 4), iso.slice(5, 7), decodeURI(src))
 const isLocal = (src: string) => !isRemote(src) && !src.startsWith('/')
 
-/** カードや画像の寸法を取りに行き、本文を HTML にする */
-export async function prepare(entries: Entry[], content: string, store: Store): Promise<Day[]> {
+/** カードや画像の寸法を取りに行き、本文を HTML にし、OG 画像を描く */
+export async function prepare(config: Config, entries: Entry[], content: string, store: Store): Promise<Day[]> {
   const cards: string[] = []
   const posts: string[] = []
   const images: string[] = []
@@ -44,8 +46,9 @@ export async function prepare(entries: Entry[], content: string, store: Store): 
       }
     }
   }
-  const [highlight] = await Promise.all([
+  const [highlight, fonts] = await Promise.all([
     highlighter(langs),
+    entries.length ? store.fonts() : null,
     store.cards.resolve(cards),
     store.posts.resolve(posts),
     store.sizes.resolve(images.filter(isRemote)),
@@ -65,12 +68,25 @@ export async function prepare(entries: Entry[], content: string, store: Store): 
         }
       },
     }
+    const top = Math.min(...e.tokens.filter((t) => t.type === 'heading_open' && t.level === 0).map((t) => t.markup.length))
+    const ogHeadings = Number.isFinite(top)
+      ? e.tokens.flatMap((t, i) =>
+          t.type === 'heading_open' && t.level === 0 && t.markup.length <= top + 1
+            ? [{ mark: t.markup, level: t.markup.length - top, title: plain([e.tokens[i + 1]], env) }]
+            : [])
+      : []
     // 本文は一度だけ HTML にし、日ページと一覧で同じものを使う
     return {
       ...e,
       env,
       leadHtml: renderTokens(e.lead, env),
       sections: e.sections.map((s) => ({ ...s, headingHtml: renderTokens(s.heading, env), bodyHtml: renderTokens(s.body, env) })),
+      og: fonts && ogPng({
+        site: config.title,
+        iso: e.iso,
+        headings: ogHeadings,
+        text: ogHeadings.length ? '' : plain(blocks(e.lead)[0], env) || plain(e.lead, env),
+      }, fonts, path.join(store.dir, 'og')),
     }
   })
 }
@@ -111,9 +127,10 @@ interface PageOptions {
   type?: 'website' | 'article'
   markdown?: string
   noindex?: boolean
+  og?: string
 }
 
-function page(config: Config, { title, description, canonical, type = 'website', markdown, noindex, body }: PageOptions) {
+function page(config: Config, { title, description, canonical, type = 'website', markdown, noindex, og = '/assets/og.png', body }: PageOptions) {
   const url = canonical && config.baseUrl + canonical
   const head = [
     '<meta charset="utf-8">',
@@ -127,7 +144,10 @@ function page(config: Config, { title, description, canonical, type = 'website',
     `<meta property="og:title" content="${esc(title)}">`,
     description && `<meta property="og:description" content="${esc(description)}">`,
     url && `<meta property="og:url" content="${esc(url)}">`,
-    `<meta property="og:image" content="${esc(config.baseUrl)}/assets/og.png">`,
+    `<meta property="og:image" content="${esc(config.baseUrl + og)}">`,
+    '<meta property="og:image:width" content="1200">',
+    '<meta property="og:image:height" content="630">',
+    '<meta name="twitter:card" content="summary_large_image">',
     '<link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">',
     '<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">',
     `<link rel="alternate" type="application/rss+xml" title="${esc(config.title)}" href="/feed.xml">`,
@@ -185,6 +205,8 @@ function dayPage(config: Config, entries: Day[], i: number, home = false) {
     canonical: home ? '/' : dayPath(e.iso),
     type: home ? 'website' : 'article',
     markdown: mdPath(e.iso),
+    // SNS は画像を URL ごとに覚えるので、書き足して絵が変わったら URL も変える
+    og: e.og ? `${ogPath(e.iso)}?v=${createHash('sha256').update(e.og).digest('hex').slice(0, 8)}` : undefined,
     body: `<main class="day" data-w="${weekday(e.iso)}">
 ${head}
 ${main}</main>
@@ -314,6 +336,7 @@ export function renderSite(config: Config, entries: Day[], months: string[]): [n
     ...years.map((y): [string, string] => [yearPath(y) + 'index.html', yearPage(config, entries, months, years, y)]),
     ...months.map((key): [string, string] => [monthPath(key) + 'index.html', monthPage(config, entries, months, key)]),
     ...entries.map((e, i): [string, string] => [dayPath(e.iso) + 'index.html', dayPage(config, entries, i)]),
+    ...entries.flatMap((e): [string, Buffer][] => e.og ? [[ogPath(e.iso), e.og]] : []),
     // 原稿は読んだバイト列をそのまま置く
     ...entries.map((e): [string, Buffer] => [mdPath(e.iso), e.raw]),
     ['index.html', entries.length ? dayPage(config, entries, entries.length - 1, true) : emptyPage(config)],

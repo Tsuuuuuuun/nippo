@@ -48,6 +48,8 @@ export type Store = ReturnType<typeof remote>
 
 export function remote(dir: string) {
   return {
+    dir,
+    fonts: () => fetchFonts(path.join(dir, 'fonts')),
     cards: cached(dir, 'linkcard', 'カード', fetchOgp),
     posts: cached(dir, 'xpost', 'X', fetchXPost),
     sizes: cached(dir, 'imagesize', '画像の寸法', async (url) => {
@@ -61,6 +63,29 @@ async function get(url: string) {
   const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10000), headers: UA })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res
+}
+
+/* ---------------- OG 画像の書体 ---------------- */
+
+// ページと同じ M PLUS 1 Code の 400 と 700。取れなければ null（OG 画像は共通のものになる）
+async function fetchFonts(dir: string): Promise<string[] | null> {
+  const files = [400, 700].map((w) => path.join(dir, `mplus1code-${w}.ttf`))
+  if (files.every((f) => fs.existsSync(f))) return files
+  if (Date.now() - (failed.get('fonts') ?? NaN) < RETRY_AFTER) return null
+  try {
+    // ブラウザを名乗らなければ、字を分割しない ttf が 400、700 の順に返る
+    const css = await (await get('https://fonts.googleapis.com/css2?family=M+PLUS+1+Code:wght@400;700')).text()
+    const urls = [...css.matchAll(/url\((https:[^)]+\.ttf)\)/g)].map((m) => m[1])
+    if (urls.length !== files.length) throw new Error('ttf が二つ返ってこない')
+    const data = await Promise.all(urls.map(async (u) => Buffer.from(await (await get(u)).arrayBuffer())))
+    fs.mkdirSync(dir, { recursive: true })
+    data.forEach((d, i) => fs.writeFileSync(files[i], d))
+    return files
+  } catch (e) {
+    failed.set('fonts', Date.now())
+    console.warn(`OG 画像: 書体が取れないので、共通の画像を使う（${messageOf(e)}）`)
+    return null
+  }
 }
 
 /* ---------------- リンクカード ---------------- */

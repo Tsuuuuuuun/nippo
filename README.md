@@ -56,11 +56,12 @@ Cloudflare Workers に置く。
 - リポジトリを公開すると、公開前に push した日報も、消した日報の履歴も読める
 - YouTube と X の埋め込みは、見る人のブラウザから各サービスへ通信する。閉じた見出しの中は、開くまで読み込まない
 - 文字は Google Fonts から読む
+- 日ページの OG 画像には、日付といちばん浅い見出しが載る（見出しのない日は最初の段落）。絵文字は落とす
 
 ## 中身
 
 - `build.ts` … 原稿 → `site/`。`lib/` の各部をつなぐ
-- `lib/` … 原稿を集める（`collect`）、ページを作る（`render`）、確認サーバ（`server`）、Markdown、コードの色分け、カードと埋め込みの取得（`.cache/` に覚える）
+- `lib/` … 原稿を集める（`collect`）、ページを作る（`render`）、確認サーバ（`server`）、Markdown、コードの色分け、OG 画像（`og`）、カードと埋め込みの取得（`.cache/` に覚える）
 - `assets/` … 公開するサイトの CSS・JS・アイコン
 - `scripts/` … 公開、書く画面、`new`、`ref`
 - `test/` … `npm test`（型の検査もここで走る。それだけなら `npm run check`）

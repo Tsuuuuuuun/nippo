@@ -41,7 +41,7 @@ async function build() {
   const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'site.config.json'), 'utf8')) as Record<string, unknown>
   const config = { title: String(raw.title), baseUrl: String(raw.baseUrl || '').replace(/\/+$/, '') }
 
-  const entries = await prepare(collect(CONTENT), CONTENT, store)
+  const entries = await prepare(config, collect(CONTENT), CONTENT, store)
   const months = [...new Set(entries.map((e) => e.iso.slice(0, 7)))]
 
   // ここまでで失敗したら、前の site/ はそのまま残る

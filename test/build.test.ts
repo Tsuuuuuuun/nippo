@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { renderTokens, parse, youtubeId, tweetId } from '../lib/markdown.ts'
 import type { RenderEnv } from '../lib/markdown.ts'
+import { clip, DAY_COLORS, ogSvg, wrap } from '../lib/og.ts'
 import { readOgp } from '../lib/remote.ts'
 import { readDay, writeDay, dayFile } from '../scripts/editor.ts'
 
@@ -250,4 +251,22 @@ test('表は両端の | がなくても表になり、長さでセルの折り�
   const out = html(rows.join('\n'))
   assert.match(out, /<td class="short">速い<\/td>\s*<td class="long">/)
   assert.equal(out, html(rows.map((r) => `| ${r} |`).join('\n')))
+})
+test('OG 画像の曜日の色は style.css と同じ', () => {
+  const css = readFileSync(join(root, 'assets', 'style.css'), 'utf8')
+  assert.deepEqual([...css.matchAll(/\[data-w="\d"\] \{ --day: (#\w+); \}/g)].map((m) => m[1]), DAY_COLORS)
+})
+test('OG 画像は見出しを切り詰め、多すぎる分と絵文字を落とす', () => {
+  assert.equal(clip('あいうえお', 5), 'あいうえお')
+  assert.equal(clip('あいうえおか', 5), 'あいうえ…')
+  assert.deepEqual(wrap('短い。', 10, 2), ['短い。'])
+  const long = wrap('長い文章を書く。'.repeat(20), 10, 3)
+  assert.equal(long.length, 3)
+  assert.ok(long[2].endsWith('…') && !long[2].endsWith('……'))
+  const svg = ogSvg({ site: 'nippo', iso: '2026-12-31', headings: Array.from({ length: 8 }, (_, i) => ({ mark: '#', title: `🎍 <${i}>` })), text: '' })
+  assert.ok(svg.includes('&lt;4&gt;') && !svg.includes('&lt;5&gt;') && !svg.includes('🎍'))
+})
+test('書体が取れないときは、共通の OG 画像を使う', () => {
+  assert.ok(page('2026/12/30/index.html').includes(`<meta property="og:image" content="${base}/assets/og.png">`))
+  assert.ok(!existsSync(join(site, '2026/12/30/og.png')))
 })
