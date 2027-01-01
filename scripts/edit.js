@@ -259,10 +259,10 @@
     saveDraft()
   }
   const images = (/** @type {Iterable<File | null>} */ files) => [...files].filter((f) => f !== null).filter((f) => /^image\/(jpeg|png)$/.test(f.type))
-  const upload = (/** @type {File[]} */ files) => files.length && run('写真を置いている…', async () => {
+  const upload = (/** @type {File[]} */ files) => files.length && run('写真を置いている…', async (d) => {
     try {
       for (const file of files) {
-        const { ref } = await api('image', { method: 'POST', headers: { 'Content-Type': file.type }, body: file })
+        const { ref } = await api(`image?date=${d.date}`, { method: 'POST', headers: { 'Content-Type': file.type }, body: file })
         insertBlock(`![](${ref})`)
       }
     } finally {

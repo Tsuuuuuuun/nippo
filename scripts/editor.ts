@@ -4,8 +4,10 @@
 // 一日が一つのファイルなので、二つの画面で同じ日を開くと、後の保存が先の保存を消しうる。
 // 読んだときの中身のハッシュ（rev）を保存のときに一緒に受け取り、変わっていたら 409 で断る。
 //
-// 写真は Cloudflare R2 に上げ、本文には公開 URL を書く。バケットの中では nippo/YYYY-MM-DD-HH-MM-SS.jpg に置く
-//（hibi の写真は img/ なので、バケットを共用しても混ざらない）。
+// 写真の置き場は site.config.json の images で選ぶ。名前はどちらも YYYY-MM-DD-HH-MM-SS.jpg。
+//   "local"  原稿の月フォルダの images/（content/YYYY/MM/images/）に置き、本文には images/… と書く。省いたときもこれ
+//   "r2"     Cloudflare R2 の nippo/ の下に上げ、本文には公開 URL を書く
+//            （hibi の写真は img/ なので、バケットを共用しても混ざらない）
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
@@ -77,18 +79,18 @@ export function removeDay(content: string, { date, rev }: DayRequest) {
 
 /* ---------------- 写真 ---------------- */
 
-function r2Config(root: string): R2 | null {
-  const envFile = path.join(root, '.env')
-  if (fs.existsSync(envFile)) process.loadEnvFile(envFile)
+/** 写真の置き場。R2 でなければ null（手元に置く）。監視中に直しても効くよう、置くたびに読む */
+function imagePlace(root: string): R2 | null {
+  const { images = 'local' } = JSON.parse(fs.readFileSync(path.join(root, 'site.config.json'), 'utf8')) as { images?: unknown }
+  if (images === 'local') return null
+  if (images !== 'r2') throw fail(400, `site.config.json の images は "local" か "r2" にする: ${JSON.stringify(images)}`)
   const bucket = process.env.NIPPO_R2_BUCKET
-  if (!bucket) return null
   const accountId = process.env.CLOUDFLARE_ACCOUNT_ID
   const token = process.env.NIPPO_R2_TOKEN || process.env.CLOUDFLARE_API_TOKEN
   const url = (process.env.NIPPO_R2_URL || '').replace(/\/+$/, '')
-  const missing = [!accountId && 'CLOUDFLARE_ACCOUNT_ID', !token && 'CLOUDFLARE_API_TOKEN', !url && 'NIPPO_R2_URL'].filter(Boolean)
-  if (!accountId || !token || !url) {
-    console.error(`editor: NIPPO_R2_BUCKET があるのに ${missing.join('・')} がない`)
-    process.exit(1)
+  const missing = [!bucket && 'NIPPO_R2_BUCKET', !accountId && 'CLOUDFLARE_ACCOUNT_ID', !token && 'CLOUDFLARE_API_TOKEN', !url && 'NIPPO_R2_URL'].filter(Boolean)
+  if (!bucket || !accountId || !token || !url) {
+    throw fail(400, `写真を R2 に置けない。.env に ${missing.join('・')} を書いて立て直すか、site.config.json の images を "local" にする`)
   }
   return { bucket, accountId, token, url }
 }
@@ -172,14 +174,19 @@ const runDeploy = (root: string, res: ServerResponse) => new Promise<number>((re
 
 /** 確認サーバから呼ぶ。/_write を受け持ったら true を返す */
 export function editorHandler(ctx: EditorContext) {
-  const r2 = r2Config(ctx.root)
-  console.log(r2 ? `images: R2 ${r2.bucket} → ${r2.url}/nippo/` : 'images: NIPPO_R2_BUCKET がないので写真は置けない')
+  const envFile = path.join(ctx.root, '.env')
+  if (fs.existsSync(envFile)) process.loadEnvFile(envFile)
+  // 置き場が決まらなくても、文章は書けるのでサーバは立てる
+  try {
+    const r2 = imagePlace(ctx.root)
+    console.log(r2 ? `images: R2 ${r2.bucket} → ${r2.url}/nippo/` : 'images: 原稿の月フォルダの images/')
+  } catch (e) { console.error(`images: ${messageOf(e)}`) }
   return async function handle(req: IncomingMessage, res: ServerResponse, url: string): Promise<boolean> {
     if (!url.startsWith('/_write/')) return false
     try {
       if (!local(req)) throw fail(403, '書けるのはこの機械からだけ')
       if (req.method !== 'GET' && !sameOrigin(req)) throw fail(403, '別のサイトからの書き込みは受けない')
-      await route(req, res, url.slice('/_write/'.length), { ...ctx, r2 })
+      await route(req, res, url.slice('/_write/'.length), ctx)
     } catch (e) {
       if (res.headersSent) res.end(`\n${messageOf(e)}\n--- ng\n`)
       else json(res, statusOf(e) || 500, { error: messageOf(e) })
@@ -190,7 +197,7 @@ export function editorHandler(ctx: EditorContext) {
 
 async function route(
   req: IncomingMessage, res: ServerResponse, name: string,
-  { content, rebuild, root, canDeploy, r2, measureImage, rememberImageSize }: EditorContext & { r2: R2 | null },
+  { content, rebuild, root, canDeploy, measureImage, rememberImageSize }: EditorContext,
 ) {
   const is = (method: string, path: string) => req.method === method && name === path
 
@@ -217,14 +224,23 @@ async function route(
     return json(res, 200, { ...readDay(content, data.date), ok: true, warning })
   }
 
+  // date は開いている日。手元に置くときの月フォルダになる
   if (is('POST', 'image')) {
-    if (!r2) throw fail(400, '写真の置き場がない（.env に NIPPO_R2_BUCKET と NIPPO_R2_URL を書く）')
+    const r2 = imagePlace(root)
+    const dir = path.join(path.dirname(dayFile(content, new URL(req.url ?? '/', 'http://localhost').searchParams.get('date'))), 'images')
     const type = String(req.headers['content-type']).split(';')[0]
     if (!Object.hasOwn(IMAGE_EXT, type)) throw fail(400, '写真は JPEG か PNG だけ')
     const buf = await readBody(req, MAX_IMAGE)
     let size: Size
     try { size = measureImage(buf, type) } catch (e) { throw fail(400, messageOf(e)) }
-    const key = `nippo/${stampName(IMAGE_EXT[type])}`
+    const file = stampName(IMAGE_EXT[type])
+    if (!r2) {
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, file), buf, { flag: 'wx' }) // すでにある写真は上書きしない
+      console.log(`added: ${path.join(dir, file)}`)
+      return json(res, 200, { ref: `images/${file}` })
+    }
+    const key = `nippo/${file}`
     await putR2(r2, key, type, buf)
     rememberImageSize(`${r2.url}/${key}`, size)
     console.log(`added: ${r2.url}/${key}`)

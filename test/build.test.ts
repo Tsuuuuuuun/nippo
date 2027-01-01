@@ -245,6 +245,43 @@ test('画面の「同期」から公開のスクリプトが動く', async () =>
   } finally { child.kill() }
 })
 
+test('写真の置き場は site.config.json の images で選ぶ', async () => {
+  const copy = join(tmp, 'images')
+  mkdirSync(copy)
+  for (const f of ['build.ts', 'lib', 'scripts', 'assets', 'package.json']) cpSync(join(root, f), join(copy, f), { recursive: true })
+  symlinkSync(join(root, 'node_modules'), join(copy, 'node_modules'))
+  const config = (images?: string) => writeFileSync(join(copy, 'site.config.json'), JSON.stringify({ title: 't', images }))
+  config() // 省くと手元に置く
+  const port = 22000 + Math.floor(Math.random() * 2000)
+  const { NIPPO_CONTENT, NIPPO_OUT, NIPPO_CACHE, NIPPO_R2_BUCKET, ...rest } = env as NodeJS.ProcessEnv
+  const child = spawn(process.execPath, ['build.ts', '--watch'], { cwd: copy, env: { ...rest, PORT: String(port) } })
+  try {
+    await new Promise<void>((ok, ng) => { child.stdout.on('data', (d) => String(d).includes('watching') && ok()); child.on('exit', ng) })
+    const base = `http://localhost:${port}`
+    const png = readFileSync(join(root, 'assets', 'apple-touch-icon.png'))
+    const paste = async (date: string) => {
+      const res = await fetch(`${base}/_write/image?date=${date}`, { method: 'POST', headers: { 'content-type': 'image/png' }, body: png })
+      return { status: res.status, ...await res.json() as { ref?: string, error?: string } }
+    }
+    const a = await paste('2026-12-30')
+    const b = await paste('2026-12-30')
+    assert.match(a.ref ?? '', /^images\/[\d-]+\.png$/)
+    assert.notEqual(a.ref, b.ref)
+    assert.deepEqual(readFileSync(join(copy, 'content/2026/12', a.ref ?? '')), png)
+    assert.equal((await paste('../../x')).status, 400)
+
+    await fetch(`${base}/_write/day`, { method: 'POST', body: JSON.stringify({ date: '2026-12-30', rev: '', text: `![](${a.ref})` }) })
+    assert.match(await (await fetch(`${base}/2026/12/30/`)).text(), new RegExp(`<img src="/2026/12/${a.ref}" width="\\d+"`))
+    assert.deepEqual(Buffer.from(await (await fetch(`${base}/2026/12/${a.ref}`)).arrayBuffer()), png)
+
+    // 立て直さなくても切り替わる
+    config('r2')
+    assert.match((await paste('2026-12-30')).error ?? '', /NIPPO_R2_BUCKET/)
+    config('s3')
+    assert.match((await paste('2026-12-30')).error ?? '', /"local" か "r2"/)
+  } finally { child.kill() }
+})
+
 test('表は両端の | がなくても表になり、長さでセルの折り返しを分ける', () => {
   const html = (s: string) => renderTokens(parse(s).tokens, {} as RenderEnv) // 表だけなら env は使われない
   const rows = ['方法 | 向き', '--- | ---', '速い | 最初の描画に間に合わせたいもの']
