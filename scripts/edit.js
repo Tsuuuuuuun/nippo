@@ -43,7 +43,7 @@ import { enter, tab } from './edit-keys.js'
   const icon = (/** @type {string} */ d) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`
   const tools = document.querySelector('nav.tools') ?? document.body.appendChild(Object.assign(document.createElement('nav'), { className: 'tools' }))
   tools.insertAdjacentHTML('beforeend',
-    (hereDay ? `<button type="button" class="edit-this" aria-label="この日を書く" data-tip="この日を書く">${icon('<path d="M4 20h4L18.5 9.5a2.12 2.12 0 0 0-3-3L5 17z"/><path d="M13.5 6.5l3 3"/>')}</button>` : '')
+    (hereDay ? `<button type="button" class="edit-this" aria-label="この日を編集" data-tip="この日を編集">${icon('<path d="M4 20h4L18.5 9.5a2.12 2.12 0 0 0-3-3L5 17z"/><path d="M13.5 6.5l3 3"/>')}</button>` : '')
     + (hereDay !== today ? `<button type="button" class="edit-new" aria-label="今日を書く" data-tip="今日を書く（n）">${icon('<path d="M12 5v14M5 12h14"/>')}</button>` : ''))
   // 保存したことと「同期」は、見出しのすぐ下の行に出す
   const toastEl = document.createElement('p')

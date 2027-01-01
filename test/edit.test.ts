@@ -34,7 +34,7 @@ class El extends EventTarget {
   close() { this.open = false; this.dispatchEvent(new Event('close')) }
 }
 
-/** 「この日を書く」を押して、読み終えたところまで進める。posted を渡すと、保存の返事はそれまで返らない */
+/** 「この日を編集」を押して、読み終えたところまで進める。posted を渡すと、保存の返事はそれまで返らない */
 async function edit(day: typeof empty, draft?: string, posted?: Promise<void>) {
   const store = new Map(draft === undefined ? [] : [[KEY, draft]])
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) }
