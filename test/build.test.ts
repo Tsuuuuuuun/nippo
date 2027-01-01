@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { renderTokens, parse, youtubeId, tweetId } from '../lib/markdown.ts'
 import type { RenderEnv } from '../lib/markdown.ts'
@@ -306,4 +307,36 @@ test('OG 画像は見出しを切り詰め、多すぎる分と絵文字を落�
 test('書体が取れないときは、共通の OG 画像を使う', () => {
   assert.ok(page('2026/12/30/index.html').includes(`<meta property="og:image" content="${base}/assets/og.png">`))
   assert.ok(!existsSync(join(site, '2026/12/30/og.png')))
+})
+test('検索は、変換中のキーを拾わない', () => {
+  type Key = { key: string, isComposing?: boolean, keyCode?: number }
+  type Handler = (e: object) => void
+  // search.js が触るところだけの、にせの DOM
+  const run = (k: Key) => {
+    const on: Record<string, Handler> = {}
+    const did: string[] = []
+    const hit = { href: '/hit', classList: { contains: () => false, toggle: () => did.push('move') }, scrollIntoView() {} }
+    const panel = { hidden: false, querySelector: (s: string) => s === '.hit' ? hit : null, querySelectorAll: () => [hit] }
+    const input = { tagName: 'INPUT', addEventListener: (t: string, f: Handler) => { on[`input ${t}`] = f }, select: () => did.push('select') }
+    const dlg = {
+      open: true, showModal() {}, addEventListener() {}, close: () => did.push('close'),
+      querySelector: (s: string) => s === '.search-input' ? input : panel,
+    }
+    const location = { set href(v: string) { did.push(`go ${v}`) } }
+    const document = {
+      querySelector: (s: string) => s === 'dialog.search' ? dlg : { addEventListener() {} },
+      addEventListener: (t: string, f: Handler) => { on[`document ${t}`] = f },
+    }
+    runInNewContext(readFileSync(join(root, 'assets', 'search.js'), 'utf8'), { document, location, window: { fetch() {} } })
+    const e = { isComposing: false, keyCode: 0, ...k, target: input, preventDefault: () => did.push('prevent') }
+    on['input keydown'](e)
+    on['document keydown'](e)
+    return did
+  }
+  const keys = { Enter: ['prevent', 'go /hit'], ArrowDown: ['prevent', 'move'], ArrowUp: ['prevent', 'move'], Escape: ['prevent', 'close'], '/': ['prevent', 'select'] }
+  for (const [key, did] of Object.entries(keys)) {
+    assert.deepEqual(run({ key }), did, key)
+    assert.deepEqual(run({ key, isComposing: true }), [], `${key} 変換中`)
+    assert.deepEqual(run({ key, keyCode: 229 }), [], `${key} 229`) // Safari の確定
+  }
 })
