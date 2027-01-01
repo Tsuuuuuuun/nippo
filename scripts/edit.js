@@ -134,6 +134,7 @@
   const setBusy = (/** @type {boolean} */ on) => {
     busy = on
     for (const n of ['save', 'delete', 'photo', 'draft']) $(n).disabled = on
+    $('close').disabled = on && Boolean(day) // Esc（cancel）と同じ。読んでいる間と、読めなかったときは閉じられる
     text.readOnly = on
   }
   const disarm = () => { armed = false; $('delete').textContent = '削除' }
@@ -189,31 +190,46 @@
     else location.assign(leaveTo)
   }
 
-  // 済んだときに開いているのが別の日でも取り違えないよう、始めたときの日を渡す
+  // 済んだときに開いているのが別の日でも取り違えないよう、始めたときの日を渡す。
+  // 待つ間は閉じられないようにしているが、Esc を続けて押すとブラウザが閉じることがある。
+  // 開き直すと day は別のオブジェクトになるので、day !== d なら画面には触らない
   /** @param {string} label @param {(d: Day) => Promise<void>} action */
   async function run(label, action) {
     if (busy || !day) return
+    const d = day
     setBusy(true)
     note(label)
     try {
-      await action(day)
+      await action(d)
     } catch (e) {
       // 409: 入力は画面に残す。同じ rev では何度押しても通らない
+      if (day !== d) return
       const { status, message } = asError(e)
       note(status === 409 ? `${message}。この文章を写してから、閉じて開き直す` : message, true)
     } finally {
-      setBusy(false)
+      if (day === d) setBusy(false)
     }
   }
-  // 保存のときに整えられた本文を入力欄に戻す。整えるのは消すだけ（lib/format.ts）なので、
-  // 残った文字を前から数えれば、カーソルは同じ文字のあとに置ける
+  // 保存のときに整えられた本文を入力欄に戻す。整えるのは行末を削るか行ごと消すかだけ（lib/format.ts）なので、
+  // 前から行を対応づけて、カーソルを同じ行の同じ桁に置く。消えた行にあれば、次に残った行の頭に置く
   /** @param {string} sent @param {string} saved */
   function showSaved(sent, saved) {
-    const { selectionEnd, scrollTop } = text
-    let at = 0
-    for (let i = 0; i < selectionEnd; i++) if (sent[i] === saved[at]) at++
+    const lines = saved.split('\n')
+    const map = (/** @type {number} */ pos) => {
+      let row = 0
+      let start = 0
+      for (const line of sent.split('\n')) {
+        const left = lines[row]
+        const kept = left !== undefined && line.startsWith(left) && !line.slice(left.length).trim()
+        if (pos <= line.length) return start + (kept ? Math.min(pos, left.length) : 0)
+        pos -= line.length + 1
+        if (kept) { start += left.length + 1; row++ }
+      }
+      return saved.length
+    }
+    const { selectionStart, selectionEnd, selectionDirection, scrollTop } = text
     text.value = saved
-    text.setSelectionRange(at, at)
+    text.setSelectionRange(map(selectionStart), map(selectionEnd), selectionDirection)
     text.scrollTop = scrollTop
   }
   const save = () => run('保存している…', async (d) => {
@@ -221,16 +237,16 @@
     const sent = text.value
     /** @type {Day & { warning?: string }} */
     const got = await api('day', send('POST', { date: d.date, rev: d.rev, text: sent }))
-    // 待つ間に閉じて開き直していたら、いま出ている日の入力と rev には触らない
     if (day !== d) {
       if (drafts.get(draftKey(d)) === sent) drafts.del(draftKey(d))
       session.set(PENDING, got.warning || `${d.date} を保存した`)
       return
     }
-    day = { date: got.date, rev: got.rev, text: got.text, exists: got.exists }
+    Object.assign(d, { rev: got.rev, text: got.text, exists: got.exists }) // 差し替えると、上の day !== d で見分けられなくなる
     if (text.value === sent) {
       drafts.del(draftKey(d))
-      if (trim(sent) !== trim(got.text)) showSaved(sent, got.text)
+      // 末尾に改行が付いただけなら、書いている途中の入力欄には触らない
+      if (sent !== got.text && sent + '\n' !== got.text) showSaved(sent, got.text)
     } else saveDraft() // 待つ間に書き足した分は残し、下書きにもする
     $('delete').hidden = false
     const msg = got.warning || `${d.date} を保存した`
@@ -263,7 +279,9 @@
       await api('day', send('DELETE', { date: d.date, rev: d.rev }))
       drafts.del(draftKey(d))
       session.set(PENDING, `${d.date} を削除した`)
-      leaveTo = await afterDelete(d.date)
+      const to = await afterDelete(d.date)
+      if (day !== d) return
+      leaveTo = to
       dlg.close()
     })
   }
@@ -284,6 +302,7 @@
     try {
       for (const file of files) {
         const { ref } = await api(`image?date=${d.date}`, { method: 'POST', headers: { 'Content-Type': file.type }, body: file })
+        if (day !== d) return // 別の日の本文には入れない
         insertBlock(`![](${ref})`)
       }
     } finally {

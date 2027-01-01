@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { formatDay } from '../lib/format.ts'
+import { parse, walk } from '../lib/markdown.ts'
 import { readDay, writeDay } from '../scripts/editor.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -19,9 +20,23 @@ const same = (text: string) => check(text, text)
 test('行末の空白を落とし、改行を LF にそろえ、改行一つで終える', () => {
   check('a  \nb\t \n \t\nc', 'a\nb\n\nc\n')
   check('a\r\nb  \r\n', 'a\nb\n')
+  check('a\rb', 'a\nb\n')
   check('a\n\n\n', 'a\n')
+  check('a　\nb　\n', 'a　\nb\n')
   check('a　\n　\n', 'a\n')
   check('> a  \n> \n> b', '> a\n>\n> b\n')
+})
+
+test('行末の \\ が改行の記法に変わらないよう、奇数個のあとの空白は一つ残す', () => {
+  check('a\\ \nb\n', 'a\\ \nb\n')
+  check('a\\ \t \nb\n', 'a\\ \nb\n')
+  check('a\\\t \nb\n', 'a\\\t\nb\n')
+  check('a\\\\\\  \nb\n', 'a\\\\\\ \nb\n')
+  check('a\\\\  \nb\n', 'a\\\\\nb\n') // 偶数個は \ の文字どうしで閉じている
+  check('a\\  \n', 'a\\\n') // 最後の行のあとには改行する相手がない
+  same('a\\\nb\n') // 改行の記法として書いたものはそのまま
+  const breaks = (s: string) => [...walk(parse(s).tokens)].filter((t) => t.type === 'hardbreak').length
+  assert.equal(breaks(formatDay('a\\ \nb\n')), 0)
 })
 
 test('3行以上続く空行だけを1行にする', () => {
@@ -87,11 +102,12 @@ test('書く画面と npm run new の保存で整える', () => {
     const add = (day: string, text: string) => {
       const r = spawnSync(process.execPath, [join(root, 'scripts/new.ts'), '-d', day, text], { env: { ...process.env, NIPPO_CONTENT: relative(root, dir) }, encoding: 'utf8' })
       assert.equal(r.status, 0, r.stderr)
-      return readDay(dir, day).text
+      return [r.stdout.trim().split(' ').at(-1), readDay(dir, day).text]
     }
-    assert.equal(add(date, 'c  \n- '), 'a\n\n- b\n\nc\n')
-    assert.equal(add('2026-01-02', '新しい日  '), '新しい日\n')
-    assert.equal(add('2026-01-03', ''), '')
+    assert.deepEqual(add(date, 'c  \n- '), ['に追記', 'a\n\n- b\n\nc\n'])
+    assert.deepEqual(add(date, '* '), ['はすでにある', 'a\n\n- b\n\nc\n'])
+    assert.deepEqual(add('2026-01-02', ' \n　新しい日  '), ['を作成', '　新しい日\n'])
+    assert.deepEqual(add('2026-01-03', ''), ['を作成', ''])
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

@@ -18,14 +18,15 @@ const pad = (n: number) => String(n).padStart(2, '0')
 try {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { date: { type: 'string', short: 'd' } } })
   const file = dayFile(join(root, process.env.NIPPO_CONTENT || 'content'), values.date || `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`)
-  const body = positionals.join(' ').trimStart()
+  const body = positionals.join(' ').replace(/^[ \t\r\n]+/, '') // 全角の字下げは残す
+  const added = formatDay(body) // 空の箇条書きだけなら、足すものはない
   const had = existsSync(file)
   const now = had ? formatDay(readFileSync(file, 'utf8')) : ''
-  if (!had || body) {
+  if (!had || added) {
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, formatDay(now ? `${now}\n${body}` : body))
   }
-  console.log(`${relative(root, file)} ${!had ? 'を作成' : body ? 'に追記' : 'はすでにある'}`)
+  console.log(`${relative(root, file)} ${!had ? 'を作成' : added ? 'に追記' : 'はすでにある'}`)
 } catch (e) {
   console.error(`new: ${messageOf(e)}`)
   process.exit(1)
