@@ -136,6 +136,10 @@ details[open] { margin-bottom: 28px; }
 
 .nav { display: flex; flex-wrap: wrap; gap: 0 4ch; margin-top: 72px; }
 .list + .nav { margin-top: 56px; }
+/* 前後の日。長い見出しだけを一行で切り、矢印と日付は残す */
+.nav-day { display: flex; gap: 1ch; min-width: 0; max-width: 100%; white-space: nowrap; }
+.nav-day > * { flex: none; }
+.nav-day > .nav-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 button, input { font: inherit; color: inherit; }
 button { padding: 0; border: 0; background: none; cursor: pointer; }
 

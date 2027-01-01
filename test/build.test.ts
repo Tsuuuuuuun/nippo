@@ -143,12 +143,39 @@ test('同じ見出しにも別のアンカーが付き、検索から飛べる',
 test('日ページの移動は、無い側を出さない', () => {
   assert.ok(!page('2026/12/30/index.html').includes('次の日'))
   assert.ok(!page('2026/11/30/index.html').includes('前の日'))
-  assert.ok(page('2026/12/29/index.html').includes('href="/2026/11/30/">前の日'))
+  assert.match(page('2026/12/29/index.html'), /<a class="nav-day" rel="prev" href="\/2026\/11\/30\/"/)
   // 月へは見出しから上がるので、末尾には出さない。検索と日付は見出しの行にある
   const html = page('2026/12/29/index.html')
   assert.ok(!html.includes('>2026-12</a>'))
   assert.ok(html.indexOf('class="search-open"') < html.indexOf('<p>'))
   assert.ok(!html.includes('<nav class="nav" aria-label="移動"></nav>'))
+})
+test('前後の日のリンクは、行き先の日付と最初の見出しを出す', () => {
+  const html = page('2026/12/29/index.html')
+  // 見出しのない日は日付だけ。見出しの HTML は文字として出す
+  assert.ok(html.includes('<a class="nav-day" rel="prev" href="/2026/11/30/" aria-label="前の日 11/30"><span aria-hidden="true">←</span> <time datetime="2026-11-30">11/30</time></a>'))
+  assert.ok(html.includes('<a class="nav-day" rel="next" href="/2026/12/30/" aria-label="次の日 12/30 見出し &lt;一&gt;"><time datetime="2026-12-30">12/30</time> <span class="nav-title">見出し &lt;一&gt;</span> <span aria-hidden="true">→</span></a>'))
+})
+test('前後の日のリンクは、年をまたぐときだけ年を出し、属性の引用符も逃がす', () => {
+  const dir = join(tmp, 'years')
+  const write = (date: string, text: string) => {
+    const file = join(dir, 'content', ...date.split('-')) + '.md'
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, text)
+  }
+  write('2026-12-31', '# 大晦日 "><img src=x onerror=alert(1)>\n\n# 二つめ\n')
+  write('2027-01-01', '#\n\n題のない見出し\n')
+  write('2027-01-02', '冒頭\n\n## **太字** と `code`\n')
+  const r = spawnSync(process.execPath, ['--import', OFFLINE, 'build.ts'], { cwd: root, env: { ...env, NIPPO_CONTENT: join(dir, 'content'), NIPPO_OUT: join(dir, 'site') }, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const nav = (p: string) => readFileSync(join(dir, 'site', p, 'index.html'), 'utf8').match(/<nav class="nav".*<\/nav>/)?.[0] ?? ''
+  const mid = nav('2027/01/01')
+  const title = '大晦日 &quot;&gt;&lt;img src=x onerror=alert(1)&gt;'
+  assert.ok(mid.includes(`aria-label="前の日 2026/12/31 ${title}"`))
+  assert.ok(mid.includes(`<time datetime="2026-12-31">2026/12/31</time> <span class="nav-title">${title}</span>`))
+  assert.ok(!mid.includes('<img') && !mid.includes('二つめ'))
+  assert.ok(mid.includes('<time datetime="2027-01-02">01/02</time> <span class="nav-title">太字 と code</span>'))
+  assert.ok(nav('2026/12/31').includes('aria-label="次の日 2027/01/01"><time datetime="2027-01-01">2027/01/01</time> <span aria-hidden="true">→</span></a>'))
 })
 test('公開するファイルに、書く画面が入らない', () => {
   for (const f of readdirSync(site, { recursive: true, encoding: 'utf8' })) {

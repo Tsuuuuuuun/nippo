@@ -116,6 +116,18 @@ const nav = (items: (string | undefined)[]) => {
   return list.length ? `<nav class="nav" aria-label="移動">${list.join('')}</nav>` : ''
 }
 
+// 前後の日へのリンク。書いていない日は飛ばすので、行き先の日付と最初の見出しを出す。
+// 年は、いまの日と違うときだけ付ける。見出しは長ければ CSS で切り、矢印と日付は残す
+const dayLink = (from: Day, to: Day | undefined, rel: 'prev' | 'next') => {
+  if (!to) return undefined
+  const date = (to.iso.slice(0, 4) === from.iso.slice(0, 4) ? to.iso.slice(5) : to.iso).replaceAll('-', '/')
+  const title = to.sections[0]?.title ?? ''
+  const arrow = `<span aria-hidden="true">${rel === 'prev' ? '←' : '→'}</span>`
+  const text = `<time datetime="${to.iso}">${date}</time>${title && ` <span class="nav-title">${esc(title)}</span>`}`
+  const label = [rel === 'prev' ? '前の日' : '次の日', date, title].filter(Boolean).join(' ')
+  return `<a class="nav-day" rel="${rel}" href="${dayPath(to.iso)}" aria-label="${esc(label)}">${rel === 'prev' ? `${arrow} ${text}` : `${text} ${arrow}`}</a>`
+}
+
 const DIALOGS = `<dialog class="search" aria-label="本文を検索"><input class="search-input" type="search" placeholder="検索" aria-label="本文を検索" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="search-panel" hidden></div></dialog>
 <dialog class="jump" aria-label="日付で移る"><div class="jump-head"><button class="jump-prev" type="button" aria-label="前の月">&lt;</button><a class="jump-title"></a><button class="jump-next" type="button" aria-label="次の月">&gt;</button></div><div class="jump-grid"></div></dialog>`
 
@@ -211,8 +223,8 @@ function dayPage(config: Config, entries: Day[], i: number, home = false) {
 ${head}
 ${main}</main>
 ${nav([
-    entries[i - 1] && link(dayPath(entries[i - 1].iso), '前の日'),
-    entries[i + 1] && link(dayPath(entries[i + 1].iso), '次の日'),
+    dayLink(e, entries[i - 1], 'prev'),
+    dayLink(e, entries[i + 1], 'next'),
     link(mdPath(e.iso), `${e.iso.slice(8)}.md`),
   ])}`,
   })
