@@ -225,7 +225,9 @@ test('確認サーバ：保存・409・別サイトからの書き込み・.md �
     const saved = await (await post({ date: '2026-12-30', rev: '', text: '# 書いた' })).json() as { exists: boolean, rev: string, text: string }
     assert.deepEqual([saved.exists, saved.text], [true, '# 書いた\n']) // 開いたまま書き足せるよう、保存したあとの中身と rev が返る
     assert.equal((await post({ date: '2026-12-30', rev: '', text: '上書き' })).status, 409)
-    assert.equal((await post({ date: '2026-12-30', rev: saved.rev, text: '# 書いた\n\n足した' })).status, 200)
+    const formatted = await post({ date: '2026-12-30', rev: saved.rev, text: '# 書いた  \n\n\n\n足した\n- ' })
+    assert.equal(formatted.status, 200)
+    assert.equal((await formatted.json() as { text: string }).text, '# 書いた\n\n足した\n') // 整えた本文が返る
     const html = await (await fetch(`${base}/2026/12/30/`)).text()
     assert.ok(html.includes('書いた') && html.includes('/_write/edit.js'))
     const md = await fetch(`${base}/2026/12/30.md`)

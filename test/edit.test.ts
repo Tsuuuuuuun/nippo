@@ -32,8 +32,8 @@ class El extends EventTarget {
   close() { this.open = false; this.dispatchEvent(new Event('close')) }
 }
 
-/** 「この日を書く」を押して、読み終えたところまで進める */
-async function edit(day: typeof empty, draft?: string) {
+/** 「この日を書く」を押して、読み終えたところまで進める。posted を渡すと、保存の返事はそれまで返らない */
+async function edit(day: typeof empty, draft?: string, posted?: Promise<void>) {
   const store = new Map(draft === undefined ? [] : [[KEY, draft]])
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) }
   const els = new Map<string, El>()
@@ -42,7 +42,8 @@ async function edit(day: typeof empty, draft?: string) {
   const window = {
     fetch: async (_url: string, opts?: { method: string, body: string }) => {
       if (opts) calls.push({ method: opts.method, ...JSON.parse(opts.body) })
-      return { ok: true, json: async () => opts?.method === 'POST' ? saved(JSON.parse(opts.body).text + '\n', 'r9') : day }
+      if (opts?.method === 'POST') await posted
+      return { ok: true, json: async () => opts?.method === 'POST' ? saved(JSON.parse(opts.body).text + '\n', 'r9') : { ...day } }
     },
   }
   vm.runInNewContext(code, {
@@ -124,4 +125,21 @@ test('下書き：まだ無い日は続きから。削除すると消える', as
   await d.click('delete')
   await d.click('delete')
   assert.deepEqual([d.calls[0].method, d.draft()], ['DELETE', undefined])
+})
+
+test('下書き：保存を待つ間に閉じて開き直しても、保存した分の下書きは残らず、書き足した分は残る', async () => {
+  for (const more of ['', 'さらに']) {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const e = await edit(saved('元\n', 'r1'), undefined, promise)
+    e.type('元\n足した')
+    await e.click('save')
+    assert.equal(e.$('close').disabled, true)
+    e.$('dialog').close() // Esc を続けて押すと、ブラウザが閉じることがある
+    await e.click('this')
+    if (more) e.type('元\n足した' + more)
+    resolve()
+    await tick()
+    assert.equal(e.$('text').value, '元\n足した' + more)
+    assert.equal(e.draft(), more ? JSON.stringify({ text: '元\n足したさらに', rev: 'r1' }) : undefined)
+  }
 })

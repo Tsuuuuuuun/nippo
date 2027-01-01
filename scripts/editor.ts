@@ -15,6 +15,7 @@ import { createHash, randomInt } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { messageOf } from '../lib/errors.ts'
+import { formatDay } from '../lib/format.ts'
 import type { Size } from '../lib/remote.ts'
 
 /** 確認サーバ（lib/server.ts）から受け取るもの */
@@ -58,16 +59,17 @@ export function readDay(content: string, input: unknown) {
   return { date, exists: true, text: raw.toString('utf8'), rev: createHash('sha256').update(raw).digest('hex') }
 }
 
-/** 読んだときから変わっていなければ書く。確かめてから書くまでの間に await を挟まない */
+/** 読んだときから変わっていなければ、整えて書く。確かめてから書くまでの間に await を挟まない。書いた中身と rev を返す */
 export function writeDay(content: string, { date, text, rev }: DayRequest) {
   const now = readDay(content, date)
   if (typeof rev !== 'string') throw fail(400, 'rev がない')
   if (now.rev !== rev) throw fail(409, '開いたあとに、別の画面で保存されている')
-  const body = String(text ?? '').replace(/\s+$/, '')
+  const body = formatDay(String(text ?? ''))
   if (!body) throw fail(400, '本文が空')
   const file = dayFile(content, date)
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  fs.writeFileSync(file, body + '\n')
+  fs.writeFileSync(file, body)
+  return readDay(content, date)
 }
 
 export function removeDay(content: string, { date, rev }: DayRequest) {
@@ -214,14 +216,16 @@ async function route(
 
   if (is('POST', 'day') || is('DELETE', 'day')) {
     const data = await readJson(req)
-    if (req.method === 'POST') writeDay(content, data)
+    // 画面は開いたまま書き足せるので、保存したあとの中身と rev を返す。ビルドを待つ間に
+    // 別の画面が保存しても、その中身を自分のものとして返さないよう、書いた時点のものを取っておく
+    let saved: ReturnType<typeof readDay> | undefined
+    if (req.method === 'POST') saved = writeDay(content, data)
     else removeDay(content, data)
     console.log(`${req.method === 'POST' ? 'saved' : 'deleted'}: ${data.date}`)
     // 書けた時点で保存は済んでいる。ビルドだけ失敗したら、そのことを分けて伝える
     let warning: string | undefined
     try { await rebuild() } catch (e) { warning = `保存はできたが、ビルドに失敗した: ${messageOf(e)}` }
-    // 画面は開いたまま書き足せるので、保存したあとの中身と rev を返す
-    return json(res, 200, { ...readDay(content, data.date), ok: true, warning })
+    return json(res, 200, { ...(saved ?? readDay(content, data.date)), ok: true, warning })
   }
 
   // date は開いている日。手元に置くときの月フォルダになる
