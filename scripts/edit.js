@@ -205,12 +205,33 @@
       setBusy(false)
     }
   }
+  // 保存のときに整えられた本文を入力欄に戻す。整えるのは消すだけ（lib/format.ts）なので、
+  // 残った文字を前から数えれば、カーソルは同じ文字のあとに置ける
+  /** @param {string} sent @param {string} saved */
+  function showSaved(sent, saved) {
+    const { selectionEnd, scrollTop } = text
+    let at = 0
+    for (let i = 0; i < selectionEnd; i++) if (sent[i] === saved[at]) at++
+    text.value = saved
+    text.setSelectionRange(at, at)
+    text.scrollTop = scrollTop
+  }
   const save = () => run('保存している…', async (d) => {
     if (d.exists && trim(text.value) === trim(d.text)) { note('変わっていない'); return }
+    const sent = text.value
     /** @type {Day & { warning?: string }} */
-    const got = await api('day', send('POST', { date: d.date, rev: d.rev, text: text.value }))
-    drafts.del(draftKey(d))
+    const got = await api('day', send('POST', { date: d.date, rev: d.rev, text: sent }))
+    // 待つ間に閉じて開き直していたら、いま出ている日の入力と rev には触らない
+    if (day !== d) {
+      if (drafts.get(draftKey(d)) === sent) drafts.del(draftKey(d))
+      session.set(PENDING, got.warning || `${d.date} を保存した`)
+      return
+    }
     day = { date: got.date, rev: got.rev, text: got.text, exists: got.exists }
+    if (text.value === sent) {
+      drafts.del(draftKey(d))
+      if (trim(sent) !== trim(got.text)) showSaved(sent, got.text)
+    } else saveDraft() // 待つ間に書き足した分は残し、下書きにもする
     $('delete').hidden = false
     const msg = got.warning || `${d.date} を保存した`
     session.set(PENDING, msg)

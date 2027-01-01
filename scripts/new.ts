@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { dayFile } from './editor.ts'
 import { messageOf } from '../lib/errors.ts'
+import { formatDay } from '../lib/format.ts'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const d = new Date()
@@ -17,12 +18,12 @@ const pad = (n: number) => String(n).padStart(2, '0')
 try {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { date: { type: 'string', short: 'd' } } })
   const file = dayFile(join(root, process.env.NIPPO_CONTENT || 'content'), values.date || `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`)
-  const body = positionals.join(' ').trim()
+  const body = positionals.join(' ').trimStart()
   const had = existsSync(file)
-  const now = had ? readFileSync(file, 'utf8') : ''
+  const now = had ? formatDay(readFileSync(file, 'utf8')) : ''
   if (!had || body) {
     mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, now.trim() && body ? `${now.replace(/\s+$/, '')}\n\n${body}\n` : body && body + '\n')
+    writeFileSync(file, formatDay(now ? `${now}\n${body}` : body))
   }
   console.log(`${relative(root, file)} ${!had ? 'を作成' : body ? 'に追記' : 'はすでにある'}`)
 } catch (e) {
