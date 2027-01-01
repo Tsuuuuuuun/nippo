@@ -63,6 +63,7 @@
         <button type="button" class="edit-close">閉じる</button>
         <button type="button" class="edit-photo">写真</button>
         <button type="button" class="edit-draft" hidden>下書きを使う</button>
+        <button type="button" class="edit-discard" hidden>下書きを破棄</button>
         <button type="button" class="edit-delete" hidden>削除</button>
         <button type="button" class="edit-save">保存</button>
       </div>
@@ -124,6 +125,8 @@
   let day = null
   let busy = false
   let armed = false
+  /** 下書きを使うか破棄するかを選ぶまで true。その間は書けず、下書きにも触らない */
+  let choosing = false
   /** 閉じたときの行き先。空なら動かない。今いる場所なら読み直す */
   let leaveTo = ''
 
@@ -133,18 +136,41 @@
   }
   const setBusy = (/** @type {boolean} */ on) => {
     busy = on
-    for (const n of ['save', 'delete', 'photo', 'draft']) $(n).disabled = on
-    text.readOnly = on
+    for (const n of ['draft', 'discard']) $(n).disabled = on
+    for (const n of ['save', 'delete', 'photo']) $(n).disabled = on || choosing
+    text.readOnly = on || choosing
   }
-  const disarm = () => { armed = false; $('delete').textContent = '削除' }
+  let discardArmed = false
+  const disarm = () => {
+    armed = discardArmed = false
+    $('delete').textContent = '削除'
+    $('discard').textContent = '下書きを破棄'
+  }
   const draftKey = (/** @type {Day} */ d) => `nippo:draft:${d.date}`
   const trim = (/** @type {string} */ s) => s.replace(/\s+$/, '')
 
   // 書きかけは入力のたびに残す。スマホではアプリを切り替えただけで消えることがある
+  // どの中身に書き足したものか分かるよう、開いたときの rev も一緒に置く
   const saveDraft = () => {
-    if (!day) return
+    if (!day || choosing) return
     if (trim(text.value) === trim(day.text)) drafts.del(draftKey(day))
-    else drafts.set(draftKey(day), text.value)
+    else drafts.set(draftKey(day), JSON.stringify({ text: text.value, rev: day.rev }))
+  }
+  /** 前の形（文章だけ）の下書きは rev が分からないので null
+   * @param {Day} d @returns {{ text: string, rev: string | null } | null} */
+  const readDraft = (d) => {
+    const raw = drafts.get(draftKey(d))
+    if (raw === null) return null
+    try {
+      const v = JSON.parse(raw)
+      if (typeof v?.text === 'string' && typeof v.rev === 'string') return { text: v.text, rev: v.rev }
+    } catch {}
+    return { text: raw, rev: null }
+  }
+  const toEnd = () => {
+    text.focus()
+    text.setSelectionRange(text.value.length, text.value.length)
+    text.scrollTop = text.scrollHeight
   }
 
   /** @param {string} [date] 省くと今日 */
@@ -152,10 +178,11 @@
     if (dlg.open) return
     day = null
     leaveTo = ''
+    choosing = false
     disarm()
     text.value = ''
     $('date').textContent = date || ''
-    $('draft').hidden = $('delete').hidden = true
+    $('draft').hidden = $('discard').hidden = $('delete').hidden = true
     note('読んでいる…')
     dlg.showModal()
     setBusy(true)
@@ -166,15 +193,20 @@
       $('date').textContent = day.date
       text.value = day.text
       $('delete').hidden = !day.exists
-      const draft = drafts.get(draftKey(day))
-      const differs = draft !== null && trim(draft) !== trim(day.text)
-      if (differs && !day.exists) text.value = draft // まだ何もない日なら、迷わず続きから
-      $('draft').hidden = !(differs && day.exists)
-      note(differs && day.exists ? '保存していない下書きがある' : '')
+      const draft = readDraft(day)
+      if (!draft || trim(draft.text) === trim(day.text)) {
+        drafts.del(draftKey(day))
+        note('')
+      } else {
+        // 書き足した元が今の中身と同じなら続きから。違うか分からなければ、選ぶまで待つ
+        choosing = draft.rev !== day.rev
+        if (!choosing) text.value = draft.text
+        $('draft').hidden = !choosing
+        $('discard').hidden = false
+        note(choosing ? '今の内容と元が違うかもしれない下書きがある。使うか破棄するかを選ぶと書ける' : '保存していない下書きから続ける', choosing)
+      }
       setBusy(false)
-      text.focus()
-      text.setSelectionRange(text.value.length, text.value.length)
-      text.scrollTop = text.scrollHeight
+      toEnd()
     } catch (e) {
       // 読めていないまま保存できると、中身を空で上書きしうる。閉じることだけできるようにしておく
       note(asError(e).message, true)
@@ -192,7 +224,7 @@
   // 済んだときに開いているのが別の日でも取り違えないよう、始めたときの日を渡す
   /** @param {string} label @param {(d: Day) => Promise<void>} action */
   async function run(label, action) {
-    if (busy || !day) return
+    if (busy || choosing || !day) return
     setBusy(true)
     note(label)
     try {
@@ -210,6 +242,8 @@
     /** @type {Day & { warning?: string }} */
     const got = await api('day', send('POST', { date: d.date, rev: d.rev, text: text.value }))
     drafts.del(draftKey(d))
+    disarm()
+    $('discard').hidden = true
     day = { date: got.date, rev: got.rev, text: got.text, exists: got.exists }
     $('delete').hidden = false
     const msg = got.warning || `${d.date} を保存した`
@@ -234,6 +268,7 @@
   const remove = () => {
     if (busy || !day) return
     if (!armed) {
+      disarm()
       armed = true
       $('delete').textContent = 'もう一度押すと削除'
       return
@@ -291,11 +326,33 @@
   $('save').addEventListener('click', save)
   $('delete').addEventListener('click', remove)
   $('draft').addEventListener('click', () => {
-    if (!day) return
-    text.value = drafts.get(draftKey(day)) ?? text.value
+    if (busy || !day) return
+    // 置いてある下書きは、書き足すまで元の rev のまま。見ただけで閉じたら、次もまた選べる
+    text.value = readDraft(day)?.text ?? text.value
+    choosing = false
     $('draft').hidden = true
+    disarm()
+    setBusy(false)
     note('下書きに替えた。保存すると、今の内容と入れ替わる')
-    text.focus()
+    toEnd()
+  })
+  // 破棄した文章は戻せないので、削除と同じく二度押す
+  $('discard').addEventListener('click', () => {
+    if (busy || !day) return
+    if (!discardArmed) {
+      disarm()
+      discardArmed = true
+      $('discard').textContent = 'もう一度押すと破棄'
+      return
+    }
+    drafts.del(draftKey(day))
+    text.value = day.text
+    choosing = false
+    $('draft').hidden = $('discard').hidden = true
+    disarm()
+    setBusy(false)
+    note('下書きを破棄した')
+    toEnd()
   })
   text.addEventListener('input', () => { saveDraft(); disarm() })
   dlg.addEventListener('cancel', (e) => { if (busy && day) e.preventDefault() })
