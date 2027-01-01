@@ -116,12 +116,12 @@ const nav = (items: (string | undefined)[]) => {
   return list.length ? `<nav class="nav" aria-label="移動">${list.join('')}</nav>` : ''
 }
 
-// 前後の日へのリンク。書いていない日は飛ばすので、行き先の日付と最初の見出しを出す。
-// 年は、いまの日と違うときだけ付ける。見出しは長ければ CSS で切り、矢印と日付は残す
+// 前後の日へのリンク。書いていない日は飛ばすので、行き先の日付と、その日の見出し（sections）を並べて出す。
+// 年は、いまの日と違うときだけ付ける。並びは長ければ CSS で切り、矢印と日付は残す
 const dayLink = (from: Day, to: Day | undefined, rel: 'prev' | 'next') => {
   if (!to) return undefined
   const date = (to.iso.slice(0, 4) === from.iso.slice(0, 4) ? to.iso.slice(5) : to.iso).replaceAll('-', '/')
-  const title = to.sections[0]?.title ?? ''
+  const title = to.sections.map((s) => s.title).filter(Boolean).join(' / ')
   const arrow = `<span aria-hidden="true">${rel === 'prev' ? '←' : '→'}</span>`
   const text = `<time datetime="${to.iso}">${date}</time>${title && ` <span class="nav-title">${esc(title)}</span>`}`
   const label = [rel === 'prev' ? '前の日' : '次の日', date, title].filter(Boolean).join(' ')
