@@ -14,5 +14,5 @@
     "verbatimModuleSyntax": true,
     "skipLibCheck": true
   },
-  "include": ["build.ts", "lib", "scripts/*.ts", "test"]
+  "include": ["build.ts", "lib/**/*.ts", "scripts/*.ts", "test/**/*.ts"]
 }

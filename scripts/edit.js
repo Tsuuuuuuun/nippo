@@ -318,7 +318,8 @@ import { enter, tab } from './edit-keys.js'
   })
   /** @param {import('./edit-keys.js').Edit | null} edit */
   function replace(edit) {
-    if (!edit) return
+    // 何も選ばずに delete を呼ぶと、手前の一文字が消える
+    if (!edit || (edit.from === edit.to && !edit.insert)) return
     text.setSelectionRange(edit.from, edit.to)
     // execCommand は非推奨だが、⌘Z で戻せる形で書き換えられるのはこれだけ。効かなければ setRangeText で替える
     if (!document.execCommand(edit.insert ? 'insertText' : 'delete', false, edit.insert)) {

@@ -39,38 +39,51 @@ function read(line, max = Infinity) {
 
 /** 各行がコードブロックの外か、始まりの行か、中（終わりの行を含む）か @param {string[]} lines */
 function fences(lines) {
+  /** @type {number[]} */
+  const kinds = []
   let open = ''
   let depth = 0
-  return lines.map((line) => {
+  for (const [i, line] of lines.entries()) {
     const l = read(line, open ? depth : Infinity)
     if (open && l.depth === depth) { // 引用が終われば、その中のコードブロックも終わる
       const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(line.slice(l.quote.length))?.[1]
       if (close?.startsWith(open)) open = ''
-      return INSIDE
+      kinds.push(INSIDE)
+      continue
     }
     const now = read(line)
-    const start = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(`{3,}(?!.*`)|~{3,})/.exec(line.slice(now.quote.length))
-    open = start?.[1] ?? ''
+    open = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(`{3,}(?!.*`)|~{3,})/.exec(line.slice(now.quote.length))?.[1] ?? ''
+    // 4 つ以上の字下げは、それだけ深い項目の中でなければ記号と読まれない
+    if (open && now.indent >= 4) {
+      const parent = above(lines, kinds, i, now.indent, now.depth, now.indent)
+      if (now.indent - (parent?.inner ?? 0) >= 4) open = ''
+    }
     depth = now.depth
-    return open ? FENCE : OUTSIDE
-  })
+    kinds.push(open ? FENCE : OUTSIDE)
+  }
+  return kinds
 }
 
-/** n 行目より上で、字下げが indent 以下のいちばん近い項目。リストが切れていれば null @param {string[]} lines @param {number[]} kinds @param {number} n @param {number} indent @param {number} depth */
-function above(lines, kinds, n, indent, depth) {
+/**
+ * n 行目より上で、字下げが indent 以下のいちばん近い項目。リストが切れていれば null
+ * @param {string[]} lines @param {number[]} kinds @param {number} n @param {number} indent @param {number} depth
+ * @param {number} [limit] 子の位置（inner）がこれより深い項目は飛ばす
+ */
+function above(lines, kinds, n, indent, depth, limit = Infinity) {
   for (let i = n - 1; i >= 0; i--) {
     if (kinds[i] === INSIDE) continue
     const l = read(lines[i], depth)
-    if (!l.marker && !l.body) {
-      if (l.depth < depth) return null
+    if (l.depth < depth) return null
+    if (!l.marker && !l.body) continue
+    if (l.indent > indent) continue
+    if (l.marker) {
+      if (l.inner <= limit) return l
       continue
     }
-    if (l.depth < depth) return null
-    if (l.indent > indent) continue
-    if (l.marker) return l
-    // 項目の続きの行は読み飛ばし、見出し・罫線・空行のあとの段落ならそこで切れたと見る
-    const blankBefore = i > 0 && !lines[i - 1].slice(read(lines[i - 1], depth).quote.length).trim()
-    if (kinds[i] === FENCE || /^#{1,6}[ \t]/.test(l.body) || HR.test(l.body) || blankBefore) return null
+    // 項目の文章の続きは読み飛ばす。見出し・罫線・引用や、空行・コードブロックのあとの段落は続きではなく、
+    // それを子に持てる深さの項目だけがまだ切れていない
+    const fresh = i > 0 && (kinds[i - 1] === INSIDE || !lines[i - 1].slice(read(lines[i - 1], depth).quote.length).trim())
+    if (kinds[i] === FENCE || /^(?:#{1,6}(?:[ \t]|$)|>)/.test(l.body) || HR.test(l.body) || fresh) limit = Math.min(limit, l.indent)
   }
   return null
 }
@@ -108,6 +121,19 @@ export function enter(value, start, end) {
   return { from, to: from + lines[n].length, insert, start: from + insert.length, end: from + insert.length }
 }
 
+/**
+ * 字下げと番号が変わった行で、col にあった文字の新しい位置
+ * @param {string} quote 変わらない引用の記号 @param {string} before @param {string} after @param {number} col
+ */
+function moveCol(quote, before, after, col) {
+  const q = quote.length
+  if (col < q) return col
+  const space = (/** @type {string} */ s) => q + (/^[ \t]*/.exec(s.slice(q))?.[0].length ?? 0)
+  if (col <= space(before)) return Math.max(q, col + space(after) - space(before))
+  // 番号の桁数が変わっても、記号より前には出さない
+  return Math.max(space(after), col + after.length - before.length)
+}
+
 /** 変わらなければ null @param {string} value @param {number} start @param {number} end @param {boolean} back Shift+Tab か @returns {Edit | null} */
 export function tab(value, start, end, back) {
   const lines = value.split('\n')
@@ -117,37 +143,43 @@ export function tab(value, start, end, back) {
   const last = Math.max(first, lineAt(value, end) - (end > start && value[end - 1] === '\n' ? 1 : 0))
   const picked = lines.slice(first, last + 1)
   // 幅は、選んだうちの最初の行で決めて全部の行に使う。中の入れ子が崩れない
-  const at = first + Math.max(0, picked.findIndex((s) => s.trim()))
+  const at = first + Math.max(0, picked.findIndex((s) => read(s).marker || read(s).body))
   const code = kinds[at] === INSIDE
   if (code && !back && start === end) {
     return { from: start, to: end, insert: ' '.repeat(STEP), start: start + STEP, end: start + STEP }
   }
 
-  // 引用の中の項目は記号のうしろで、ただの引用は行ごと動かす
-  const depth = !code && read(lines[at]).marker ? read(lines[at]).depth : 0
+  // 引用の中の項目とコードは記号のうしろで、ただの引用は行ごと動かす。
+  // コードの中身の > は引用ではないので、段数は始まりの行から取る
+  const own = read(lines[code ? kinds.lastIndexOf(FENCE, at) : at])
+  const depth = code || own.marker ? own.depth : 0
   const base = read(lines[at], depth)
   const near = code ? null : above(lines, kinds, at, back ? base.indent - 1 : base.indent, depth)
   let by = STEP
   if (near && back) by = Math.min(near.inner - near.indent, base.indent - (base.indent > near.inner ? near.inner : near.indent))
   else if (near && near.inner > base.indent) by = near.inner - base.indent
+  // 先頭の行が戻れる分だけにする。あとの行だけ戻ると入れ子が潰れる
+  else if (back && !code) by = Math.min(STEP, base.indent)
+  if (!by) return null
 
   const moved = picked.map((line) => {
-    if (!line.trim() && first !== last) return line
     const { quote } = read(line, depth)
     const rest = line.slice(quote.length)
+    if (!rest.trim() && first !== last) return line
     return quote + (back ? rest.replace(new RegExp(`^(?:\\t| {1,${by}})`), '') : ' '.repeat(by) + rest)
   })
   // 1 以外から始まる番号は、上の項目の文章の続きと読まれて入れ子にならない。移った先で振り直す
-  if (!code && ordered(base) && moved[at - first] !== lines[at]) {
-    const { indent } = read(moved[at - first], depth)
-    const prev = above(lines, kinds, first, indent, depth)
-    let num = prev && prev.indent === indent && ordered(prev) && prev.marker.slice(-1) === base.marker.slice(-1) ? parseInt(prev.marker, 10) + 1 : 1
-    if (prev) picked.forEach((line, i) => {
+  if (!code && ordered(base)) {
+    const now = [...lines.slice(0, first), ...moved]
+    picked.forEach((line, i) => {
       const l = read(line, depth)
       if (kinds[first + i] === INSIDE || l.depth !== depth || l.indent !== base.indent || !ordered(l)) return
       const m = read(moved[i], depth)
+      const prev = above(now, kinds, first + i, m.indent, depth)
+      if (!prev && !near) return
+      const follows = prev && prev.indent === m.indent && ordered(prev) && prev.marker.slice(-1) === l.marker.slice(-1)
       const head = m.quote + m.ws
-      moved[i] = head + numbered(l, num++) + moved[i].slice(head.length + l.marker.length)
+      moved[i] = now[first + i] = head + numbered(l, follows ? parseInt(prev.marker, 10) + 1 : 1) + moved[i].slice(head.length + l.marker.length)
     })
   }
 
@@ -155,12 +187,14 @@ export function tab(value, start, end, back) {
   const old = picked.join('\n')
   const insert = moved.join('\n')
   if (insert === old) return null
-  // 記号より前が変わるだけなので、行の終わりからの距離を保てばカーソルは同じ文字に付く
-  const newStart = from + Math.max(0, start - from + moved[0].length - picked[0].length)
-  const lastStart = from + insert.length - moved[moved.length - 1].length
+  const to = from + old.length
+  const n = picked.length - 1
+  const col = (/** @type {number} */ i, /** @type {number} */ c) => moveCol(read(picked[i], depth).quote, picked[i], moved[i], c)
   return {
-    from, to: from + old.length, insert,
-    start: newStart,
-    end: start === end ? newStart : Math.max(lastStart, end + insert.length - old.length),
+    from, to, insert,
+    start: from + col(0, start - from),
+    end: end > to
+      ? end + insert.length - old.length
+      : from + insert.length - moved[n].length + col(n, end - (to - picked[n].length)),
   }
 }
