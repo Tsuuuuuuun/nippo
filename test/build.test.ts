@@ -230,6 +230,7 @@ test('確認サーバ：保存・409・別サイトからの書き込み・.md �
     assert.equal((await formatted.json() as { text: string }).text, '# 書いた\n\n足した\n') // 整えた本文が返る
     const html = await (await fetch(`${base}/2026/12/30/`)).text()
     assert.ok(html.includes('書いた') && html.includes('/_write/edit.js'))
+    assert.match((await fetch(`${base}/_write/edit-keys.js`)).headers.get('content-type') ?? '', /^text\/javascript/) // edit.js が import する
     const md = await fetch(`${base}/2026/12/30.md`)
     assert.equal(md.headers.get('content-type'), 'text/plain; charset=utf-8')
     assert.equal(await md.text(), '# 書いた\n\n足した\n')

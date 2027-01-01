@@ -134,8 +134,8 @@ function sameOrigin(req: IncomingMessage) {
   try { return new URL(req.headers.origin).host === (req.headers['x-forwarded-host'] || req.headers.host) } catch { return false }
 }
 
-export const INJECT = '<link rel="stylesheet" href="/_write/edit.css">\n<script src="/_write/edit.js" defer></script>\n'
-const FILES: Record<string, string> = { 'edit.js': 'text/javascript; charset=utf-8', 'edit.css': 'text/css; charset=utf-8' }
+export const INJECT = '<link rel="stylesheet" href="/_write/edit.css">\n<script src="/_write/edit.js" type="module"></script>\n'
+const FILES: Record<string, string> = { 'edit.js': 'text/javascript; charset=utf-8', 'edit-keys.js': 'text/javascript; charset=utf-8', 'edit.css': 'text/css; charset=utf-8' }
 
 const json = (res: ServerResponse, code: number, body: unknown) => {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }).end(JSON.stringify(body))

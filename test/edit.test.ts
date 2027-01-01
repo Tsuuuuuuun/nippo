@@ -4,8 +4,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setImmediate as tick } from 'node:timers/promises'
 import vm from 'node:vm'
+import { enter, tab } from '../scripts/edit-keys.js'
 
-const code = readFileSync(new URL('../scripts/edit.js', import.meta.url), 'utf8')
+// vm の script では import を読めないので、その行を外して、読み込むものは外から渡す
+const code = readFileSync(new URL('../scripts/edit.js', import.meta.url), 'utf8').replace(/^import .*$/m, '')
 const DATE = '2026-01-01'
 const KEY = `nippo:draft:${DATE}`
 const saved = (text: string, rev: string) => ({ date: DATE, exists: true, text, rev })
@@ -47,7 +49,7 @@ async function edit(day: typeof empty, draft?: string, posted?: Promise<void>) {
     },
   }
   vm.runInNewContext(code, {
-    window, fetch: window.fetch,
+    window, fetch: window.fetch, enter, tab,
     HTMLDialogElement: class { showModal() {} },
     MutationObserver: class {},
     location: { pathname: '/', reload() {}, assign() {} },
