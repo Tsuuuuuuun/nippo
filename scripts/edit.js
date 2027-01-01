@@ -5,6 +5,8 @@
 //   日付（d）の暦で、空の日を押すとその日を開く（公開サイトでは押せない）
 // 保存しても閉じない。一日の中で何度も書き足すので、閉じるまで開いたままにする。
 // 閉じたとき、書いた日が出ているページなら読み直し、そうでなければその日のページへ移る。
+import { enter, tab } from './edit-keys.js'
+
 /** @typedef {{ date: string, rev: string, text: string, exists: boolean }} Day scripts/editor.ts の readDay が返す形 */
 (() => {
   if (!window.fetch || !('showModal' in HTMLDialogElement.prototype)) return
@@ -298,6 +300,33 @@
     text.focus()
   })
   text.addEventListener('input', () => { saveDraft(); disarm() })
+  // Enter で箇条書き・番号・引用を続け、Tab で字下げする。どう替えるかは edit-keys.js が決める
+  text.addEventListener('keydown', (e) => {
+    // 変換中は触らない。Safari は変換を確定する Enter で isComposing が false になり、229 だけが手がかり
+    if (e.isComposing || e.keyCode === 229) return
+    // 書けない間の Tab は、ボタンへ移るふつうの Tab のままにする
+    if (text.readOnly || e.metaKey || e.ctrlKey || e.altKey) return
+    const { value, selectionStart: start, selectionEnd: end } = text
+    if (e.key === 'Tab') {
+      e.preventDefault()
+      replace(tab(value, start, end, e.shiftKey))
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+      const edit = enter(value, start, end)
+      if (edit) e.preventDefault()
+      replace(edit)
+    }
+  })
+  /** @param {import('./edit-keys.js').Edit | null} edit */
+  function replace(edit) {
+    if (!edit) return
+    text.setSelectionRange(edit.from, edit.to)
+    // execCommand は非推奨だが、⌘Z で戻せる形で書き換えられるのはこれだけ。効かなければ setRangeText で替える
+    if (!document.execCommand(edit.insert ? 'insertText' : 'delete', false, edit.insert)) {
+      text.setRangeText(edit.insert, edit.from, edit.to, 'end')
+      text.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    text.setSelectionRange(edit.start, edit.end)
+  }
   dlg.addEventListener('cancel', (e) => { if (busy && day) e.preventDefault() })
   dlg.addEventListener('close', () => { setBusy(false); leave() })
   dlg.addEventListener('keydown', (e) => {

@@ -5,6 +5,8 @@
     "lib": ["ES2024"],
     "module": "NodeNext",
     "types": ["node"],
+    // test から scripts/edit-keys.js を読むため。中身の検査は tsconfig.browser.json のほう
+    "allowJs": true,
     "strict": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,

@@ -11,5 +11,5 @@
     "strict": true,
     "noEmit": true
   },
-  "include": ["assets/*.js", "scripts/edit.js"]
+  "include": ["assets/*.js", "scripts/edit.js", "scripts/edit-keys.js"]
 }
