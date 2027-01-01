@@ -150,6 +150,13 @@ test('日ページの移動は、無い側を出さない', () => {
   assert.ok(html.indexOf('class="search-open"') < html.indexOf('<p>'))
   assert.ok(!html.includes('<nav class="nav" aria-label="移動"></nav>'))
 })
+test('原稿へのリンクは、一日を出すページの道具に並び、末尾の移動には混ざらない', () => {
+  const md = (p: string) => page(p).match(/<nav class="tools".*?<\/nav>/)?.[0].match(/<a href="([^"]+)" aria-label="Markdown で表示"/)?.[1]
+  assert.equal(md('2026/12/29/index.html'), '/2026/12/29.md')
+  assert.equal(md('index.html'), '/2026/12/30.md')
+  assert.equal(md('2026/12/index.html'), undefined)
+  assert.ok(!page('2026/12/29/index.html').includes('>29.md</a>'))
+})
 test('前後の日のリンクは、行き先の日付と見出しを出す', () => {
   const html = page('2026/12/29/index.html')
   // 見出しのない日は日付だけ。見出しの HTML は文字として出す。「深い見出し」のような下の段は出さない

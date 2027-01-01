@@ -106,9 +106,11 @@ const link = (href: string, label: string) => `<a href="${esc(href)}">${esc(labe
 // 検索と日付移動。見出しの右に置き、スクリプトが動いたときだけ出す（開けない印を残さない）。
 // 絵は線だけの一筆書きで、文字と同じ色と太さ
 const ICON = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`
-const TOOLS = '<nav class="tools" aria-label="道具">'
+// 一日を出すページには、その日の原稿へのリンクも並べる。こちらはただのリンクなので、スクリプトがなくても出す
+const tools = (markdown?: string) => '<nav class="tools" aria-label="道具">'
   + `<button class="search-open" type="button" hidden aria-label="検索" title="検索（/）">${ICON('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/>')}</button>`
   + `<button class="jump-open" type="button" hidden aria-label="日付" title="日付（d）">${ICON('<rect x="3.5" y="5" width="17" height="15.5" rx="1.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>')}</button>`
+  + (markdown ? `<a href="${esc(markdown)}" aria-label="Markdown で表示" title="Markdown で表示">${ICON('<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>')}</a>` : '')
   + '</nav>'
 // 末尾の移動。無ければ出さない
 const nav = (items: (string | undefined)[]) => {
@@ -189,9 +191,9 @@ ${DIALOGS}
 
 // どのページも「nippo || 日付」で始める。サイト名はホームへのリンク。
 // ホームは根で、上に辿る道が無いので、サイト名だけをただの文字で出す
-const heading = (config: Config, text: string) =>
-  `<header class="head"><h1><a class="site" href="/">${esc(config.title)}</a> <span class="bar" aria-hidden="true">||</span> ${text}</h1>${TOOLS}</header>`
-const rootHeading = (config: Config) => `<header class="head"><h1><span class="site">${esc(config.title)}</span></h1>${TOOLS}</header>`
+const heading = (config: Config, text: string, markdown?: string) =>
+  `<header class="head"><h1><a class="site" href="/">${esc(config.title)}</a> <span class="bar" aria-hidden="true">||</span> ${text}</h1>${tools(markdown)}</header>`
+const rootHeading = (config: Config, markdown?: string) => `<header class="head"><h1><span class="site">${esc(config.title)}</span></h1>${tools(markdown)}</header>`
 
 // 日付は「2026 / 12 / 31」と区切り、いま居る段より上をリンクにする。見出しがそのまま、ここまでの道になる。
 // 日ページなら年と月が、月ページなら年がリンク。年ページはただの文字。
@@ -208,8 +210,8 @@ function dayPage(config: Config, entries: Day[], i: number, home = false) {
   const e = entries[i]
   const date = `<time datetime="${e.iso}">${home ? e.iso.split('-').join(SEP) : trail(e.iso)}</time>`
   const head = home
-    ? `${rootHeading(config)}\n<p class="date"><a class="row-date" href="${dayPath(e.iso)}"><span class="bar" aria-hidden="true">||</span> ${date}</a></p>`
-    : heading(config, date)
+    ? `${rootHeading(config, mdPath(e.iso))}\n<p class="date"><a class="row-date" href="${dayPath(e.iso)}"><span class="bar" aria-hidden="true">||</span> ${date}</a></p>`
+    : heading(config, date, mdPath(e.iso))
   const main = e.leadHtml + e.sections.map((s) => `<section>\n${s.headingHtml}${s.bodyHtml}</section>\n`).join('')
   return page(config, {
     title: home ? config.title : `${e.iso} | ${config.title}`,
@@ -225,7 +227,6 @@ ${main}</main>
 ${nav([
     dayLink(e, entries[i - 1], 'prev'),
     dayLink(e, entries[i + 1], 'next'),
-    link(mdPath(e.iso), `${e.iso.slice(8)}.md`),
   ])}`,
   })
 }

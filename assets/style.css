@@ -31,11 +31,11 @@ a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 
 h1, h2, h3, h4, h5, h6 { margin: 0; font: inherit; font-weight: 700; }
-/* 見出しの行。左に「nippo || 道」、右に検索と日付 */
+/* 見出しの行。左に「nippo || 道」、右に検索・日付・原稿 */
 .head { display: flex; justify-content: space-between; align-items: center; gap: 2ch; margin-bottom: 28px; }
 .tools { display: flex; flex: none; margin-right: -6px; }
-.tools button { padding: 6px; line-height: 0; color: var(--gray); }
-.tools button:hover, .tools button:focus-visible { color: var(--ink); }
+.tools button, .tools a { padding: 6px; line-height: 0; color: var(--gray); }
+.tools :is(button, a):is(:hover, :focus-visible) { color: var(--ink); }
 .tools svg { width: 18px; height: 18px; }
 .site { font-weight: 400; }
 strong { font-weight: 700; }
