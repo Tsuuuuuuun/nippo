@@ -119,7 +119,11 @@
   // 覆いの外（backdrop）を押したら閉じる。Esc は dialog 自身が閉じる
   dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 
+  // 変換中のキーは IME のもの。Safari は確定の Enter を isComposing が false になってから送るので、229 も見る
+  const composing = (/** @type {KeyboardEvent} */ e) => e.isComposing || e.keyCode === 229;
+
   input.addEventListener('keydown', e => {
+    if (composing(e)) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       if (panel.hidden) return;
       e.preventDefault();
@@ -140,6 +144,7 @@
     const cmdK = (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k';
     const slash = e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey;
     if (!cmdK && !slash) return;
+    if (dlg.open && composing(e)) return; // 検索欄で「・」などを打っている
     const t = /** @type {HTMLElement} */ (e.target);
     if (!dlg.open && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     if (!dlg.open && document.querySelector('dialog[open]')) return; // 別の覆いが出ているときは拾わない
