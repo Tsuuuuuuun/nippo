@@ -157,6 +157,11 @@ test('原稿へのリンクは、一日を出すページの道具に並び、�
   assert.equal(md('2026/12/index.html'), undefined)
   assert.ok(!page('2026/12/29/index.html').includes('>29.md</a>'))
 })
+test('道具の絵には、どれも何をするかの説明が付く', () => {
+  const tools = page('2026/12/29/index.html').match(/<nav class="tools".*?<\/nav>/)?.[0] ?? ''
+  assert.deepEqual([...tools.matchAll(/data-tip="([^"]+)"/g)].map((m) => m[1]), ['検索（/）', '日付（d）', 'Markdown で表示'])
+  assert.equal(tools.match(/<svg/g)?.length, 3)
+})
 test('前後の日のリンクは、行き先の日付と見出しを出す', () => {
   const html = page('2026/12/29/index.html')
   // 見出しのない日は日付だけ。見出しの HTML は文字として出す。「深い見出し」のような下の段は出さない

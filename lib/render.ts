@@ -108,9 +108,9 @@ const link = (href: string, label: string) => `<a href="${esc(href)}">${esc(labe
 const ICON = (d: string) => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`
 // 一日を出すページには、その日の原稿へのリンクも並べる。こちらはただのリンクなので、スクリプトがなくても出す
 const tools = (markdown?: string) => '<nav class="tools" aria-label="道具">'
-  + `<button class="search-open" type="button" hidden aria-label="検索" title="検索（/）">${ICON('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/>')}</button>`
-  + `<button class="jump-open" type="button" hidden aria-label="日付" title="日付（d）">${ICON('<rect x="3.5" y="5" width="17" height="15.5" rx="1.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>')}</button>`
-  + (markdown ? `<a href="${esc(markdown)}" aria-label="Markdown で表示" title="Markdown で表示">${ICON('<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>')}</a>` : '')
+  + `<button class="search-open" type="button" hidden aria-label="検索" data-tip="検索（/）">${ICON('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l5 5"/>')}</button>`
+  + `<button class="jump-open" type="button" hidden aria-label="日付" data-tip="日付（d）">${ICON('<rect x="3.5" y="5" width="17" height="15.5" rx="1.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>')}</button>`
+  + (markdown ? `<a href="${esc(markdown)}" aria-label="Markdown で表示" data-tip="Markdown で表示">${ICON('<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>')}</a>` : '')
   + '</nav>'
 // 末尾の移動。無ければ出さない
 const nav = (items: (string | undefined)[]) => {

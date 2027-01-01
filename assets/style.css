@@ -37,6 +37,12 @@ h1, h2, h3, h4, h5, h6 { margin: 0; font: inherit; font-weight: 700; }
 .tools button, .tools a { padding: 6px; line-height: 0; color: var(--gray); }
 .tools :is(button, a):is(:hover, :focus-visible) { color: var(--ink); }
 .tools svg { width: 18px; height: 18px; }
+/* 絵だけでは分からないので、乗せるかキーで選ぶと、下に何の道具かを出す。title は出るのが遅く、キーでは出ない。
+   指で触る画面では、押したあとに残ってしまうので、乗せたときの分は出さない */
+.tools [data-tip] { position: relative; }
+.tools [data-tip]::after { content: attr(data-tip); position: absolute; z-index: 1; top: 100%; right: 0; display: none; padding: 0 6px; background: #FFFFFF; color: var(--ink); font-size: 14px; line-height: 1.7; white-space: nowrap; pointer-events: none; }
+.tools [data-tip]:focus-visible::after { display: block; }
+@media (hover: hover) { .tools [data-tip]:hover::after { display: block; } }
 .site { font-weight: 400; }
 strong { font-weight: 700; }
 em { font-style: normal; }
